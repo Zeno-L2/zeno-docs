@@ -646,6 +646,7 @@ The runtime **MUST NOT** allow a contract to set, spoof, or override any context
 
 - **L1 plasma** pays for account-block admission and is governed entirely by Zenon L1 rules. It **MUST NOT** be conflated with L2 gas.
 - **Settlement send plasma.** The required plasma of a send to the Settlement contract **MUST** be `max(P_method, AccountBlockBasePlasma + len(data) × ABByteDataPlasma)`, where `P_method` is the method's own `GetPlasma` value and `data` is the account-block's data field. A Settlement send therefore never costs less than a plain send carrying the same bytes. Other embedded contracts keep their flat per-method prices, which replace the per-byte charge (`GetBasePlasmaForAccountBlock`, `vm/plasma.go`); Settlement differs because its sends carry up to `MaxDataLength` bytes that stay in the momentum chain permanently. The rule is evaluated in `GetBasePlasmaForAccountBlock`, since `GetPlasma` does not see the block, and every path that computes a send's required plasma **MUST** apply it. It changes only blocks addressed to Settlement, which exist only once `OffchainExecutionSpork` is active (§5.1).
+- **Settlement send size.** For a user send to Settlement, `GetBasePlasmaForAccountBlock` **MUST** reject `len(data) > MaxDataLength` (16 KiB) with `verifier.ErrABDataTooBig` before embedded method lookup.
 - **L2 execution gas** is a separate ledger metered and enforced by the executor off-chain; it never touches L1 plasma consensus.
 - `CallL2.plasma_limit` is an **L2 execution budget** authorized by the submitter and enforced by the executor — **not** L1 fused plasma.
 - Only `CallL2` and `Deposit` inputs carry a `plasma_limit` (§27.5); `DeployContractStart`, `DeployContractChunk`, `DeployContractFinalize`, `UpgradeContract`, `TransferContractOwnership` and `BuyStorage` carry no L2 execution budget. Under `metering_version = 1` these six input kinds are therefore not subject to L2 gas accounting in any form — no initial-memory charge, no host charge, and no §10.4 effect charge — and their receipts **MUST** carry `gasUsed = 0` (§15, §27.7).
@@ -659,18 +660,32 @@ The runtime **MUST NOT** allow a contract to set, spoof, or override any context
 
 **Normative:**
 
-- L2 gas **MUST** be metered by a static table mapping each permitted Core 1.0 opcode to a fixed non-negative integer cost, fixed for a given `metering_version` (§24) and unchangeable without an increment (because a validity proof proves execution under this exact table).
-- Memory growth **MUST** be charged per page on `memory.grow` in addition to the base instruction cost. Declared **initial** linear memory **MUST** be charged at the same per-page rate before execution begins; if the L2 budget cannot cover it, the input fails `OUT_OF_GAS` before the contract runs. (The per-page rate and `memory.grow` base are in `wasm-gas-table-v1.json`.)
-- The concrete table for Phase 1 is `metering_version = 1`, defined in `wasm-gas-table-v1.json` / `.md`. Implementations **MUST** reproduce those costs exactly, using the basic-block metering model defined there with the `br_table` and `memory.grow` surcharges.
-- **Function-entry locals charge.** A locally defined function's entry segment runs from the first instruction of its body through the first `unreachable`, `loop`, `if`, `else`, `end`, `br`, `br_if`, `br_table` or `return`, inclusive. It costs its instructions' table costs plus `ceil(L / locals_per_gas)`. `L` is the function's declared locals: the sum of the counts in its code entry's locals vector. Parameters are not counted. `locals_per_gas` is `function_entry.locals_per_gas` in `wasm-gas-table-v1.json`, and `ceil(L / k) = (L + k − 1) // k`, so a function that declares no locals pays nothing extra. The charge is part of the entry segment's single decrement, so it is paid once per invocation, before the function's first instruction runs, whether the function is entered by `call`, by `call_indirect` or as `run`. No branch re-enters an entry segment: a branch lands after an `end` or at a loop header, an `if` whose condition is false lands after its `else`, and a `loop` that is a body's first instruction ends the entry segment, so its back-edges land in the next segment. The §7.4 stack-depth check for the new frame precedes the charge. Host imports have no body and pay no entry charge. If the remaining budget cannot cover the entry segment, the input fails `OUT_OF_GAS` (§10.5).
+- L2 gas **MUST** be metered by a static table mapping each permitted Core 1.0 opcode to a fixed non-negative integer cost. Once a `metering_version` is activated, its table is fixed. A subsequent cost change **MUST** increment `metering_version` (§24) because validity proofs bind to the exact table.
+- Memory growth **MUST** be charged per page on `memory.grow` in addition to the base instruction cost. Declared **initial** linear memory **MUST** be charged at the same per-page rate before instantiation. If the remaining budget cannot cover it, the input fails `OUT_OF_GAS` before allocation and execution. The per-page rate and `memory.grow` base are in `wasm-gas-table-v1.json`.
+- The concrete table for Phase 1 is `metering_version = 1`, defined in [wasm-gas-table-v1.json](https://github.com/Zeno-L2/zeno-executor/blob/a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f/plugins/wasm/internal/module/wasm-gas-table-v1.json) and its [companion](../wasm-vm/wasm-gas-table-v1.md). Implementations **MUST** reproduce those costs exactly, including the `br_table` and `memory.grow` surcharges. The instruction cost is `78` for `call` and `79` for `call_indirect`.
+- **Function-entry locals charge.** A locally defined function's entry segment runs from the first instruction of its body through the first `unreachable`, `loop`, `if`, `else`, `end`, `br`, `br_if`, `br_table` or `return`, inclusive. Add `2 × L` to the segment's instruction costs, where `L` is the sum of the declared local counts in its code entry's locals vector, excluding parameters. The rate is `function_entry.gas_per_local = 2` in the gas table. The charge is part of the entry segment's single decrement, so it is paid once per invocation, before the function's first instruction runs, whether the function is entered by `call`, by `call_indirect` or as `run`. Branches land after an `end`, after an `else` or at a loop header. If a `loop` is the first instruction, it ends the entry segment and its back-edges land in the next segment. The §7.4 stack-depth check for the new frame precedes the charge. Host imports have no body and pay no entry charge. If the remaining budget cannot cover the entry segment, the input fails `OUT_OF_GAS` (§10.5).
+
+#### 10.2a Per-input load charge
+
+For a `CallL2` or `Deposit` targeting a deployed contract, the runtime **MUST** charge `per_input_charges` once, before WASM compilation, instantiation and the initial-memory charge. The charge is
+
+```text
+5200 + 9*globals + 3*functions + 4*data_segments
+     + element_entries + table_minimum
+     + 150*ceil(instrumented_bytes / 32) + 2*16000
+```
+
+`globals` and `functions` count the deployed module's defined globals and functions, excluding instrumentation additions. `data_segments` counts data segments, `element_entries` totals all function indices in the element segments, and `table_minimum` is the table's declared minimum or zero when it has no table. `instrumented_bytes` is the length of the instrumented module. The two witness-key charges cover the runtime's reads of the target's two code-hash leaves (§18.2). An insufficient budget yields `OUT_OF_GAS` for the whole budget before compilation or execution. For an undeployed target, the runtime reads both leaves and returns `VALIDATION_FAILED` at zero gas.
 
 ### 10.3 Host-function gas
 
-**Normative:** charged at invocation, before the host runs; if insufficient L2 gas remains, execution **MUST** halt with `OUT_OF_GAS` before the host executes. The one exception is the value-proportional part of `storage_read`: the runtime charges it after reading the key and before the buffer checks of §8.1, so when it is unaffordable, execution halts with `OUT_OF_GAS` and the key stays observed (§20). Values (`metering_version = 1`, reproduce exactly): `storage_len = 100`; `storage_read = 200 + 10 * ceil(value_bytes / 32)` (absent key charges base only); `abort = 1 + 10 * ceil(data_len / 32)`, with `data_len` read as unsigned and charged before §8.1's size check.
+**Normative.** The host gas tariffs under `metering_version = 1` are `storage_len = 100`, `storage_read = 200 + 10 * ceil(value_bytes / 32)` and `abort = 1 + 10 * ceil(data_len / 32)`. Pay the base tariff at invocation. Charge the unsigned `abort` data length before its size check (§8.1). For `storage_read`, pay the value-proportional part after reading the key and before the output buffer checks. An absent key has no value-proportional charge. If the latter charge fails, the read remains in the witness set (§20).
+
+The first `storage_len` or `storage_read` of each derived key in the input **MUST** also charge `witness_key.cost = 16000` after the base tariff and key-argument checks and before state lookup, including for absent keys. Later accesses to the same key in that input pay their host tariffs only. Each unaffordable charge **MUST** halt execution with `OUT_OF_GAS`.
 
 ### 10.4 Post-execution effect charge
 
-**Normative:** after the contract returns its blob and before `StateDiff` is applied, the runtime **MUST** charge gas for declared effects from serialized sizes (`metering_version = 1`, reproduce exactly): `StateDiff` entry `500 + 20 * ceil(value_bytes / 32)` (deletion charges base only); event `100 + 10 * ceil(data_bytes / 32)`; outbox message `200 + 5 * ceil(payload_bytes / 32)`; `ReturnData` `10 + 2 * ceil(return_bytes / 32)`. If remaining gas is insufficient, the input **MUST** fail `OUT_OF_GAS` with full rollback; no partial effects.
+**Normative.** At step 6 of §10.6, the runtime **MUST** charge `500 + 20 * ceil(value_bytes / 32)` for each `StateDiff` entry (use zero value bytes for deletion), `100 + 10 * ceil(data_bytes / 32)` per event, `200 + 5 * ceil(payload_bytes / 32)` per outbox message and `10 + 2 * ceil(return_bytes / 32)` for `ReturnData`. Add `16000` for each derived `StateDiff` key the input did not access through `storage_len` or `storage_read`. If the remaining gas cannot cover the effect charge, the input **MUST** fail `OUT_OF_GAS` with full rollback.
 
 ### 10.5 Out-of-gas rollback
 
@@ -680,9 +695,12 @@ The runtime **MUST NOT** allow a contract to set, spoof, or override any context
 
 `gasUsed` is committed in every receipt (§15, §27.7), so it is defined for every status and not only for `OUT_OF_GAS`. Two implementations differing on any row below commit a different `receiptRoot` for an identical batch.
 
-**Normative — ordering.** After `run` returns, the runtime **MUST** perform these steps in this order, and **MUST** stop at the first that fails:
+**Normative — ordering.** After a nonnegative return from `run`, the runtime **MUST** apply these steps in order and stop at the first failure.
 
 0. **Blob length.** `len(ResultBlob) > MaxResultBlob` ⇒ `RESULT_TOO_LARGE` (§14.3). This precedes the decode, so no length-proportional work runs on an over-long blob.
+
+   **Step 0a. Blob charge.** For a returned blob that passes step 0, charge `370 * ceil(result_len / 32)` before decoding it (`result_blob.per_32_bytes`). An unaffordable charge yields `OUT_OF_GAS`.
+
 1. **Decode** the returned blob.
 2. **Input-index claim**, then effect attribution: every `Event.contract_id` and `OutboxMessage.source_contract` equals the executing `contract_id` (§27.1a).
 3. **Reserved-key and duplicate-derived-key scan**, in blob order.
@@ -690,27 +708,27 @@ The runtime **MUST NOT** allow a contract to set, spoof, or override any context
 5. **Outbox capacity** for the deposit refund (§27.4).
 5a. **Per-input withdrawal bound** (§27.9): the contract-emitted `L1_WITHDRAWAL` amounts, summed per asset, **MUST NOT** exceed `MaxBatchWithdrawal` for any asset (an asset with no `MaxBatchWithdrawal` configured for the domain has a cap of `0`, so any non-zero total in it fails, §27.9), and the distinct assets those withdrawals name, together with `deposit_asset` when `deposit_amount > 0`, **MUST NOT** number more than `MaxAssetsPerBatch`.
 6. **The §10.4 effect charge.**
-6a. **Storage quota** (§13.8): the `StateDiff`'s net state-byte growth **MUST** fit the contract's remaining quota.
+6a. **Storage quota** (§13.8). When the net state-byte delta is nonzero, charge `16000` before reading the quota key. The growth **MUST** fit the remaining quota. A zero delta skips this read and charge.
 7. **`ReturnData` size** against `MaxReturnData`.
 8. **`ExecutionResult` size** against `MaxExecutionResult`.
 
-The effect charge is step 6, so it precedes both size checks and follows every content check. The quota check is step 6a, after the effect charge, so an input that exceeds its quota has paid for the effects it declared. "Metered" below means the pre-execution initial-memory charge plus every injected and host charge actually incurred before the condition was detected.
+"Metered" below is the per-input load charge, initial-memory charge, and all injected, host and host witness charges actually incurred through `run`. The blob charge is separate. The effect charge includes write-only witness keys. The quota witness charge applies only when step 6a reads the quota key.
 
 **Normative — `gas_used` per status:**
 
 | Condition | Status | `gas_used` |
 |---|---|---|
-| normal return, every step passes | `SUCCESS` | metered + effect charge |
-| `abort` within §8.1's bounds, or `run` returns `r < 0` | `REVERT` | metered (including `abort`'s own charge); no effect charge |
-| `abort` with `data_len > MaxReturnData` | `RESULT_TOO_LARGE` | metered (including `abort`'s own charge); no effect charge |
-| an injected, host, initial-memory or effect charge is unaffordable | `OUT_OF_GAS` | the whole budget |
-| any trap during `run` | `RUNTIME_FAULT` | metered to the trap |
-| step 0 rejects an over-long blob | `RESULT_TOO_LARGE` | metered; **no** effect charge, since step 6 has not run |
-| any failure in steps 1–5a | `RUNTIME_FAULT` | metered through `run` |
-| a `StateDiff` entry writes a reserved `local_key` (step 3) | `UNAUTHORIZED` | metered through `run` |
-| step 6a: net state growth exceeds the contract's remaining quota | `STORAGE_QUOTA_EXCEEDED` | metered + effect charge |
-| step 7 or step 8 rejects on size | `RESULT_TOO_LARGE` | metered + effect charge |
-| kinds 0/1: `target_contract` not deployed | `VALIDATION_FAILED` | `0` — nothing executed, no module, no initial-memory charge |
+| normal return, every step passes | `SUCCESS` | metered + blob charge + effect charge + any quota witness charge |
+| `abort` within §8.1's bounds, or `run` returns `r < 0` | `REVERT` | metered, including any `abort` charge |
+| `abort` with `data_len > MaxReturnData` | `RESULT_TOO_LARGE` | metered, including the `abort` charge |
+| any gas charge is unaffordable | `OUT_OF_GAS` | the whole budget |
+| trap during `run` or out-of-bounds return range | `RUNTIME_FAULT` | metered |
+| step 0 rejects an in-bounds blob over `MaxResultBlob` | `RESULT_TOO_LARGE` | metered |
+| invalid blob content in steps 1–5a, except a reserved key in step 3 | `RUNTIME_FAULT` | metered + blob charge |
+| a `StateDiff` entry writes a reserved `local_key` (step 3) | `UNAUTHORIZED` | metered + blob charge |
+| step 6a rejects positive net growth above the remaining quota | `STORAGE_QUOTA_EXCEEDED` | metered + blob charge + effect charge + quota witness charge |
+| step 7 or step 8 rejects on size | `RESULT_TOO_LARGE` | metered + blob charge + effect charge + any quota witness charge |
+| kinds 0/1 target an undeployed contract | `VALIDATION_FAILED` | `0` |
 | kinds 4/5: any deploy-pipeline failure (§11.3) | `VALIDATION_FAILED` | `0` (§10.1: these kinds carry no budget) |
 | kinds 5/6/7: `contract_id` names no deployed contract | `VALIDATION_FAILED` | `0` |
 | kind 7: `purchased + bytes` exceeds `2^64 − 1` | `VALIDATION_FAILED` | `0` |
@@ -1355,7 +1373,7 @@ These are fixed for Phase 1 (changing any requires a major protocol version incr
 | `StateLeafOverhead` (bytes counted per present state leaf, on top of its value length — §13.8) | 64 |
 | `FeeBurnShare` (percentage of each developer fee burned; the rest goes to the operator — §22.4) | 30 |
 | `MaxVerifyingKeySize` (reserved, §5.5 — sized so the key plus its ABI envelope fits `MaxDataLength`) | 15 KiB (`1024 * 15`) |
-| `MaxInputGas` (ceiling on a `CallL2`/`Deposit` `plasma_limit`, hence on one input's L2 gas budget — §10.1) | Pre-mainnet (§25.2); **MUST** be below `2^63 - 1` so every conformant budget fits a signed 64-bit ledger |
+| `MaxInputGas` (ceiling on a `CallL2` or `Deposit` L2 gas budget, §10.1) | `100_000_000` |
 | `MinRuntimeUpgradeDelay` (Core hard floor on the `stfSpecHash`-bump delay, §6, §23) | `≥ WithdrawalDelay` — relative to the active withdrawal delay, not a fixed integer; enforced by the predicate `IsRuntimeUpgradeDelayValid(upgradeDelay, withdrawalDelay)`, evaluated against the domain's withdrawal delay in force after the configuring call — when both values are set in the same call, against the withdrawal delay being set, not the one it replaces; there is no `MinRuntimeUpgradeDelay` integer constant. Core **MUST** reject any configured runtime-upgrade delay below the active `WithdrawalDelay` |
 
 ### 25.2 Pre-mainnet parameters
@@ -1370,7 +1388,6 @@ Not fixed by this spec; **MUST** be set before mainnet, bounded by Core hard bou
 | `MaxBatchMint` (reserved; `MINTED` only, §18.3) | Per-batch mint cap per (domain, asset), Core floor/ceiling (`MaxBatchMintFloor` / `MaxBatchMintCeiling`), symmetric to `MaxBatchWithdrawal`; bounds over-mint exposure. Not used while the Phase-1 profile is in force. |
 | Network administrator address | The single global `types.NetworkAdmin` symbol — the address Settlement gates its admin-only methods on today, and the address every other administrator-gated contract is intended to consolidate onto once the network-admin design lands there; that consolidation has not shipped, and bridge, liquidity and the spork contract still gate on their own separate addresses (§23). Settlement stores no administrator of its own. It is a build-time value, so the address carried in the released binary **MUST** be confirmed before mainnet activation. The `AdministratorDelay` and `SoftDelay` windows are not parameters: they are fixed at the Core constants `MinAdministratorDelay` and `MinSoftDelay` (§23), with no administrator override. |
 | Runtime-upgrade (`stfSpecHash`) delay length | Mandatory user-exit window. |
-| `MaxInputGas` | Ceiling on one input's L2 gas budget (§10.1, §25.1). Size it from the batch, not the input: an honest executor's worst case is `MaxBatchInputs × MaxInputGas`, so choose the per-input value from the wall-clock time a worst-case batch may take. **MUST** be below `2^63 - 1`. It also bounds the per-input execution trace a validity proof must cover, so lowering it later is a breaking change to the validity-proof program. |
 
 ---
 
@@ -1672,7 +1689,7 @@ The vector file carries `SMT-001`…`SMT-014` and four requirement entries, `CV-
 
 `../artifacts/smt-v1-test-vectors.json`, in the notes tree beside this document, is a byte-for-byte copy of the suite of record. The suite of record is `common/trie/testdata/smt-v1-test-vectors.json`, and that is the copy the conformance tests read.
 
-**Execution (`../wasm-vm/execution-conformance-v1.json`, `../wasm-vm/execution-conformance-v1-README.md`).** The README is this suite's normative companion alongside the JSON, the same shape §13.7 gives `proof-format.md` beside the SMT suite. This suite's required coverage **is** the README's own coverage table (that file's **Coverage** section); the README's table is the complete coverage statement, and the ids this section names are required members of it. `CV-DEPLOY-1` (single-chunk deploy sizing, §11.2) lives in this suite, not the serialization suite.
+**Execution.** The pinned [execution-conformance-v1.json](https://github.com/Zeno-L2/zeno-executor/blob/a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f/plugins/wasm/testdata/execution-conformance-v1.json) contains 226 vectors. See the [coverage and regeneration notes](../wasm-vm/execution-conformance-v1-README.md). The README's **Coverage** table specifies the complete required coverage, including `CV-DEPLOY-1` (single-chunk deploy sizing, §11.2).
 
 Required cases the artifact carries:
 

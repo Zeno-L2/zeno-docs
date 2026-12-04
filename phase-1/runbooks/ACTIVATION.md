@@ -175,7 +175,7 @@ curl -s -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method"
 | `znnPerByteOfBytecode` | `SetPeripheryConfig` | `ZnnPerByteOfBytecodeFloor` 1 to `ZnnPerByteOfBytecodeCeiling` 100,000,000 (placeholder), `:76,78,126-131` | 1,000 base units per byte | same | Testnet ZNN has no market value, so the price only deters spam: a 256 KiB deploy costs 2.62 ZNN. The measured-cost derivation of SPEC §32 is a mainnet requirement. | `getPeripheryConfig` (`:347`), params `[]`, field `znnPerByteOfBytecode` |
 | `znnPerByteOfState` | `SetPeripheryConfig` | `ZnnPerByteOfStateFloor` 1 to `ZnnPerByteOfStateCeiling` 100,000,000 (placeholder), `:79,81,135-140` | 1,000 base units per byte | same | Same reason. One 96-byte balance leaf costs 0.00096 ZNN. | `getPeripheryConfig`, params `[]`, field `znnPerByteOfState` |
 | Approved DA modes (domain 1) | `SetApprovedDAModes` | none: a set of DA mode values, not a bounded number | `[BEST_EFFORT]` | same | The Phase-1 DA mode the executor serves. | `getDomainInfo`, params `[1]`, field `approvedDAModes` |
-| `MaxInputGas` | none: build-time constant (go-zenon `:67`, zeno-executor `plugins/wasm/limits.go:19`) | below 2^63 − 1 (SPEC §25.1, `:62-63`); it is itself the ceiling `IsInputGasInBounds` applies to a `plasma_limit` (`:120-122`) | 1,000,000,000 (placeholder) | same | Ticket E2-29 sizes it on reference hardware. The laptop numbers put a worst-case batch (`64 × MaxInputGas`) at about 43 minutes (E2-29 "The problem"). | no RPC read: the source constants at the commits in the run record (go-zenon `vm/constants/settlement.go:67`, zeno-executor `plugins/wasm/limits.go:19`) |
+| `MaxInputGas` | none: build-time constant (go-zenon `:67`, zeno-executor `plugins/wasm/limits.go:19`) | below 2^63 − 1 (SPEC §25.1, `:62-63`); it is itself the ceiling `IsInputGasInBounds` applies to a `plasma_limit` (`:120-122`) | 100,000,000 | same | The E2-29 reference-hardware calibration sets the build-time input gas ceiling. | no RPC read: the source constants at the commits in the run record (go-zenon `vm/constants/settlement.go:67`, zeno-executor `plugins/wasm/limits.go:19`) |
 | Network administrator address | none: build-time `types.NetworkAdmin` | none | the address in the released binary (go-zenon `common/types/address.go:52`), confirmed in A.2 | devnet index 1, `z1qq6eg8n43g032hanpsfp02qcdmv7zfj3y2lt5d` (`common/types/address_devnet.go:9`) | SPEC §25.2 requires confirming the released binary's address before activation, since it has no on-chain setter. | no RPC read: on testnet the `go version -m` result and the source constant of A.2 (go-zenon `address.go:52`), on the devnet `address_devnet.go:9` |
 
 Also recorded here:
@@ -237,7 +237,7 @@ Also recorded here:
 ### C.7 `MaxInputGas`
 
 - **Call or command**: none. It is a build-time constant.
-- **Expected**: 1,000,000,000 in both repos.
+- **Expected**: 100,000,000 in both repos.
 - **Check**: read go-zenon `vm/constants/settlement.go:67` and zeno-executor `plugins/wasm/limits.go:19` at the commits in the run record.
 - **Rollback or pause**: none. Cut a new release.
 - **Devnet**: `run`

@@ -33,10 +33,11 @@ A Phase 1 SMT implementation is conformant iff every item below holds and every 
 - [ ] Proofs are full-depth, leaf-to-root, 256 levels; no shortcut/truncated/variable-length proofs.
 - [ ] Sibling ordering is deepest-first (`sib[255]…sib[0]`).
 - [ ] 256-bit sibling bitmap, deepest-first index `i` ↔ depth `255 - i`, stored MSB-first within each byte.
-- [ ] Only non-zero siblings are stored; `sib_count == popcount(bitmap)`.
+- [ ] Only non-zero siblings are stored. The decoder enforces `sib_count == popcount(bitmap)` and rejects any stored zero hash before reconstructing the root. See [the stored-sibling field vector](proof-format.md#negative-vector-for-stored-sibling-validation).
 - [ ] Serialization matches the byte layout in proof-format.md §4 exactly (flags, key, leaf_hash, bitmap, sib_count, siblings, optional value tail).
 - [ ] Inclusion proof verifies `SHA3-256(key||value) == leaf_hash` during decode.
 - [ ] Non-inclusion proof carries `leaf_hash = zero32` and no value tail.
+- [ ] An empty-tree absence proof has an all-clear bitmap, zero stored siblings and exactly 99 bytes. It verifies against the zero root.
 - [ ] Verification climbs all 256 levels and enforces `next_sibling == sib_count` (no unused siblings).
 - [ ] Reserved `flags` bits 1..7 must be zero; trailing bytes rejected.
 
