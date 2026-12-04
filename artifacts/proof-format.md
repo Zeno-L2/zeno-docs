@@ -63,9 +63,14 @@ SmtProof :=
 
 - `flags` bits 1..7 **MUST** be zero; a decoder **MUST** reject otherwise.
 - `sib_count` **MUST** equal the popcount of `sibling_bitmap`; a decoder **MUST** reject otherwise.
+- Every stored sibling **MUST** differ from the 32-byte zero hash. A decoder **MUST** reject any zero hash in the `siblings` array as malformed.
 - For a non-inclusion proof (`flags.bit0 == 0`), `leaf_hash` **MUST** be 32 zero bytes and the `value_len`/`value` tail **MUST** be absent.
 - For an inclusion proof (`flags.bit0 == 1`), the decoder **MUST** verify `SHA3-256(key || value) == leaf_hash`.
 - The total length **MUST** be exactly `1 + 32 + 32 + 32 + 2 + 32*sib_count (+ 4 + value_len if present)`; trailing bytes **MUST** be rejected.
+
+An empty-tree absence proof has a zero leaf hash, an all-clear sibling bitmap and
+a sibling count of zero. Its 99 bytes consist of the fixed fields through
+`sib_count`.
 
 ---
 
@@ -74,9 +79,8 @@ SmtProof :=
 Input: a 32-byte `expected_root` and an `SmtProof`. Output: accept / reject.
 
 ```
-1.  Parse the proof per Section 4. Reject on any structural violation
-    (reserved flag bits set, sib_count != popcount, wrong tail presence,
-     leaf_hash != SHA3-256(key||value) for an inclusion proof, trailing bytes).
+1.  Parse the proof per Section 4 and enforce all encoding rules.
+    Reject any stored zero32 sibling before reconstructing the root.
 2.  cur := leaf_hash
 3.  next_sibling := 0   // index into the stored non-zero siblings
 4.  for i in 0 .. 255:                 // deepest-first
@@ -103,3 +107,24 @@ Input: a 32-byte `expected_root` and an `SmtProof`. Output: accept / reject.
 ## 6. Worked reference
 
 Every proof in `smt-v1-test-vectors.json` carries its `serialized` bytes and its `expected_root`. Each has been independently re-derived from the serialized bytes alone (parse → climb 256 levels → compare root). The empty-tree root is the 32-byte zero hash; a single all-left key (`0x00..00`) climbs 256 levels with a zero-hash right sibling at every level. Implementers should treat the JSON as the authoritative byte-level oracle and this document as the procedure that produces it.
+
+The companion reference independently rebuilt all 16 supplied
+resulting-state roots and reserialized all 17 positive proof byte
+strings. The 11 inclusion and 6 absence cases matched the frozen
+vectors. The reference also checks 26 leaf digests from the frozen
+corpus and decodes a separate 99-byte empty-tree absence proof.
+[Reference runner](https://github.com/edgepillar/zeno-phase2-experiments/blob/3b6e4ea2bea4c509b2d9e50eff9ccc7bd43faf6b/research/proving/verify-v1-positive-vectors.mjs)
+[Positive vector results](https://github.com/edgepillar/zeno-phase2-experiments/blob/3b6e4ea2bea4c509b2d9e50eff9ccc7bd43faf6b/research/proving/v1-positive-roundtrip-results.json)
+
+### Negative vector for stored-sibling validation
+
+`SMT-NEG-001` exercises the structural validation of the sibling fields in §4.
+
+| Field | Decoder input |
+| --- | --- |
+| `popcount(sibling_bitmap)` | `1` |
+| `sib_count` | `1` |
+| `siblings[0]` | `zero32` (32 bytes of `0x00`) |
+
+Expected result is malformed proof at the stored-sibling check in step 1, before root reconstruction. This field-level case applies to inclusion and non-inclusion decoders.
+[Companion field vector](https://github.com/edgepillar/zeno-phase2-experiments/blob/3b6e4ea2bea4c509b2d9e50eff9ccc7bd43faf6b/research/proving/v1-negative-vectors.json)
