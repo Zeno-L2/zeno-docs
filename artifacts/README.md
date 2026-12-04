@@ -11,20 +11,23 @@ Run every command below from the folder that holds the `zeno-executor`, `zeno-cl
 | `proof-format.md` | `artifacts/` | Canonical SMT proof format V1 (SPEC §13.4, §13.7) | Normative | Every SMT proof producer and verifier: go-zenon `common/trie`, zeno-executor, the gateway, `znn-typescript-sdk` and `zeno-client-ts` |
 | `smt-implementation-checklist.md` | `artifacts/` | Checklist a new SMT implementation must meet, with `smt-v1-test-vectors.json` | Normative with the vectors | New SMT implementations in Go, Rust or TypeScript |
 | `wasm-gas-table-v1.md` | `wasm-vm/` | Prose companion of `wasm-gas-table-v1.json` | Normative | Readers of the gas table |
-| `execution-conformance-v1-README.md` | `wasm-vm/` | Provenance, regeneration and coverage table of the execution suite (SPEC §31) | Normative | Copy of zeno-executor `plugins/wasm/testdata/execution-conformance-v1-README.md` |
+| `execution-conformance-v1-README.md` | `wasm-vm/` | Provenance, regeneration and coverage table of the execution suite (SPEC §31) | Normative | Phase 1 implementers using the pinned executor suite |
 
 ## Conformance artifacts
 
-### `wasm-vm/execution-conformance-v1.json`
+The local WASM artifacts match the E2-29 executor revision byte for byte. [Source revision](https://github.com/Zeno-L2/zeno-executor/blob/a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f)
+
+### [execution-conformance-v1.json](../wasm-vm/execution-conformance-v1.json)
 
 Per-input execution vectors for the WASM domain: frame, receipt, gas, state diff, events, outbox (SPEC §31).
 
 | | |
 |---|---|
-| Source of record | zeno-executor `plugins/wasm/testdata/execution-conformance-v1.json` |
+| Source of record | [zeno-executor `plugins/wasm/testdata/execution-conformance-v1.json`](https://github.com/Zeno-L2/zeno-executor/blob/a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f/plugins/wasm/testdata/execution-conformance-v1.json) |
 | Regenerate | `go test ./plugins/wasm -run TestGenerateVectors -update`, then update `vectorFileDigest` in `plugins/wasm/vectors_test.go` with the digest `TestVectorFileDigest` reports |
 | Read by | zeno-executor `plugins/wasm/vectors_test.go`, `internal/batch/wasm_test.go`, `internal/gateway/views_test.go`, `worker/simulate_equality_test.go` |
-| Copies | `wasm-vm/`, with its README. No other repository holds a copy |
+| Pin | 226 vectors · SHA-256 `81d73132371fe1bcfec57bb5cdbbf80deb2d252df52c2ddbcb7370b3f9c0d860` |
+| Documentation | [E2-29 execution coverage](../wasm-vm/execution-conformance-v1-README.md) |
 | Changed by | Any change to execution rules, the gas table, the frame or the receipt |
 
 ### `artifacts/serialization-conformance-v1.json`
@@ -50,15 +53,16 @@ The SMT suite: roots, inclusion and absence proofs, incremental application (SPE
 | Copies | `artifacts/`. `znn-typescript-sdk` `test/fixtures/`, pinned by `SOURCE_SHA256` in `test/state/smt.spec.ts` |
 | Changed by | Any change to SMT hashing, layout or proofs |
 
-### `wasm-vm/wasm-gas-table-v1.json`
+### [wasm-gas-table-v1.json](../wasm-vm/wasm-gas-table-v1.json)
 
 The opcode gas table, `metering_version = 1` (SPEC §10).
 
 | | |
 |---|---|
-| Source of record | zeno-executor `plugins/wasm/internal/module/wasm-gas-table-v1.json`, embedded and read by the metering code |
+| Source of record | [zeno-executor `plugins/wasm/internal/module/wasm-gas-table-v1.json`](https://github.com/Zeno-L2/zeno-executor/blob/a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f/plugins/wasm/internal/module/wasm-gas-table-v1.json), embedded and read by the metering code |
 | Read by | zeno-executor `plugins/wasm/internal/module/gastable.go` and `gastable_test.go` |
-| Copies | zeno-executor `plugins/wasm/internal/module/testdata/wasm-gas-table-v1.json`, held equal by `TestArtifactDrift`. `wasm-vm/`, with `wasm-gas-table-v1.md` |
+| Pin | SHA-256 `1a1cab016d17033fddea289e0e56ba8d382a61f6bf8d65f6b939012b905cbe02` |
+| Copies | zeno-executor `plugins/wasm/internal/module/testdata/wasm-gas-table-v1.json`, held equal by `TestArtifactDrift`. [Wasm gas table companion](../wasm-vm/wasm-gas-table-v1.md) |
 | Changed by | Any price or metering rule change. A change also regenerates `execution-conformance-v1.json` |
 
 ## Client fixtures
@@ -70,7 +74,7 @@ Real gateway responses, recorded over a fixed history, that zeno-client-ts repla
 | | |
 |---|---|
 | Source of record | zeno-executor `internal/gateway/sdk_fixture_test.go` `TestDumpGatewaySdkFixture`, which writes the file to `GATEWAY_SDK_FIXTURE_OUT` and is skipped without it. No repository holds a source copy |
-| Regenerate | In zeno-executor, with its go-zenon replace resolvable (step 6): `GATEWAY_SDK_FIXTURE_OUT=<absolute path> go test ./internal/gateway -run TestDumpGatewaySdkFixture -count=1` |
+| Regenerate | In zeno-executor, with its go-zenon replace resolvable (step 7): `GATEWAY_SDK_FIXTURE_OUT=<absolute path> go test ./internal/gateway -run TestDumpGatewaySdkFixture -count=1` |
 | Read by | zeno-client-ts `test/gateway/replay.ts`, for `test/gateway/client.spec.ts` and `test/gateway/verify.spec.ts`. zeno-console `test/replay-client.ts` and `src/core/receipt.test.ts` |
 | Copies | zeno-client-ts `test/fixtures/gateway/`. zeno-console `test/fixtures/` |
 | Pin | None. Check each copy by regenerating the file and comparing it byte for byte (step 6 below) |
@@ -103,17 +107,26 @@ The reference vault's built module, which zeno-console's deploy and dry-run test
 
 1. Regenerate it at its source of record, never by hand.
 2. Update the pin in the source repository: `vectorFileDigest`, or the `TestArtifactDrift` copy for the gas table.
-3. Copy it byte for byte to every copy in its table, and update each copy's pin.
-4. Copy it to its zeno-docs folder, and its README or `.md` companion with it.
-5. Check that every copy has the same SHA-256:
+3. For vendored artifacts, update every listed copy byte for byte and update its pin and companion documentation.
+4. Update the local gas table and execution vectors together with their source links, digests and conformance notes.
+5. Verify the local copies and E2-29 source bytes against the pinned digests. The gas table and its executor test fixture use the same digest.
 
 ```sh
-shasum -a 256 \
-  zeno-executor/plugins/wasm/testdata/execution-conformance-v1.json \
-  "zeno-docs/wasm-vm/execution-conformance-v1.json"
-shasum -a 256 \
-  zeno-executor/plugins/wasm/testdata/execution-conformance-v1-README.md \
-  "zeno-docs/wasm-vm/execution-conformance-v1-README.md"
+executor_revision=a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f
+vector_digest=81d73132371fe1bcfec57bb5cdbbf80deb2d252df52c2ddbcb7370b3f9c0d860
+gas_digest=1a1cab016d17033fddea289e0e56ba8d382a61f6bf8d65f6b939012b905cbe02
+
+git -C zeno-executor cat-file -e "${executor_revision}^{commit}" &&
+  test "$(git -C zeno-executor show "${executor_revision}:plugins/wasm/testdata/execution-conformance-v1.json" | shasum -a 256 | cut -d ' ' -f 1)" = "$vector_digest" &&
+  test "$(git -C zeno-executor show "${executor_revision}:plugins/wasm/internal/module/wasm-gas-table-v1.json" | shasum -a 256 | cut -d ' ' -f 1)" = "$gas_digest" &&
+  test "$(git -C zeno-executor show "${executor_revision}:plugins/wasm/internal/module/testdata/wasm-gas-table-v1.json" | shasum -a 256 | cut -d ' ' -f 1)" = "$gas_digest" &&
+  test "$(shasum -a 256 zeno-docs/wasm-vm/execution-conformance-v1.json | cut -d ' ' -f 1)" = "$vector_digest" &&
+  test "$(shasum -a 256 zeno-docs/wasm-vm/wasm-gas-table-v1.json | cut -d ' ' -f 1)" = "$gas_digest"
+```
+
+6. Check that the vendored copies have matching SHA-256 digests.
+
+```sh
 shasum -a 256 \
   zeno-executor/internal/codec/testdata/serialization-conformance-v1.json \
   zeno-client-ts/test/fixtures/serialization-conformance-v1.json \
@@ -122,10 +135,6 @@ shasum -a 256 \
   ../zenon-network/go-zenon/common/trie/testdata/smt-v1-test-vectors.json \
   ../zenon-network/znn-typescript-sdk/test/fixtures/smt-v1-test-vectors.json \
   "zeno-docs/artifacts/smt-v1-test-vectors.json"
-shasum -a 256 \
-  zeno-executor/plugins/wasm/internal/module/wasm-gas-table-v1.json \
-  zeno-executor/plugins/wasm/internal/module/testdata/wasm-gas-table-v1.json \
-  "zeno-docs/wasm-vm/wasm-gas-table-v1.json"
 shasum -a 256 \
   zeno-contract-sdk-rs/examples/vault/artifacts/vault.interface.json \
   zeno-client-ts/test/fixtures/vault.interface.json \
@@ -141,7 +150,7 @@ shasum -a 256 \
   zeno-console/test/fixtures/vault.wasm
 ```
 
-6. Check the gateway fixture, which has no committed source, by regenerating it and comparing it with each copy. The dump builds zeno-executor, whose `go.mod` replaces go-zenon with `../go-zenon`. It therefore needs a go-zenon checkout at `zeno-executor/../go-zenon`, or `GOFLAGS=-modfile=<file>` naming a copy of `go.mod` (with its `.sum`) whose replace points at a go-zenon checkout. Each `cmp` prints nothing when its copy is current:
+7. Check the gateway fixture, which has no committed source, by regenerating it and comparing it with each copy. The dump builds zeno-executor, whose `go.mod` replaces go-zenon with `../../zenon-network/go-zenon`. It therefore needs a go-zenon checkout at `../zenon-network/go-zenon` from the workspace directory, or `GOFLAGS=-modfile=<file>` naming a copy of `go.mod` (with its `.sum`) whose replace points at a go-zenon checkout. Each `cmp` prints nothing when its copy is current:
 
 ```sh
 rm -f "${TMPDIR:-/tmp}/gateway-go.json"

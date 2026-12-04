@@ -49,7 +49,7 @@ Lands before the activation spork. SPEC §24 says a format change made before ac
 
 ### 6. Document
 - SPEC §10.2 and §25 state the new prices and limits. SPEC §30 replaces `OD-4` and `OD-5` with the per-operation classification. The CHANGELOG records the change as a pre-activation correction.
-- Update every copy that `artifacts/README.md` lists: both zeno-executor gas table copies, the zeno-docs gas table JSON and `.md`, and the execution artifact and its README in both repositories.
+- Update the embedded executor gas table, its test fixture and the execution vectors together. Record their revision and digests in the [artifact registry](../../../artifacts/README.md#when-an-artifact-changes) and update the Phase 1 gas and execution companions.
 - Close the E2-25 known gap by naming this ticket's result.
 
 ## Code references
@@ -72,4 +72,4 @@ These come from E2-25 and are not reference numbers. They show where to look fir
 - On the reference hardware, every measured operation runs within 2× the time its gas buys. That covers a plain `call` with no locals, and the 69-byte locals module at the default `plasmaLimit` and at `MaxInputGas`.
 - The worst-case batch time on the reference hardware is stated in the PR and fits the stated budget.
 - SPEC §30 no longer lists `OD-4` or `OD-5` as open.
-- The conformance artifact is regenerated once, every copy has the source's SHA-256, and a second implementation can reproduce the new prices from the SPEC text alone.
+- The conformance artifact is regenerated once. The published execution vectors and both executor gas tables match the recorded digests, and a second implementation can reproduce the new prices from the SPEC and pinned gas table.

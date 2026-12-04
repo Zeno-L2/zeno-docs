@@ -38,11 +38,13 @@ Deploy a built module from the console's Deploy page, or with the client SDK's `
 
 ## 3. Artifacts
 
+The local JSON files match the pinned E2-29 executor sources byte for byte. [Source revision](https://github.com/Zeno-L2/zeno-executor/blob/a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f)
+
 | File | What it is | Status |
 |---|---|---|
-| `wasm-gas-table-v1.json` | The opcode gas table, `metering_version = 1` (SPEC §10) | Normative; copy of zeno-executor's embedded table |
+| [wasm-gas-table-v1.json](wasm-gas-table-v1.json) | The opcode gas table, `metering_version = 1` (SPEC §10) | Normative; pinned embedded executor table |
 | `wasm-gas-table-v1.md` | Prose companion of the gas table | Normative |
-| `execution-conformance-v1.json` | Per-input execution vectors: frame, receipt, gas, state diff, events, outbox (SPEC §31) | Normative; copy of zeno-executor's suite |
-| `execution-conformance-v1-README.md` | Provenance, regeneration and coverage of the execution suite | Normative; copy of zeno-executor's README |
+| [execution-conformance-v1.json](execution-conformance-v1.json) | Per-input execution vectors: frame, receipt, gas, state diff, events, outbox (SPEC §31) | Normative; pinned executor suite |
+| `execution-conformance-v1-README.md` | Provenance, regeneration and coverage of the execution suite | Normative coverage of the pinned executor suite |
 
 An implementation of the runtime is conformant when it reproduces every vector byte for byte. The sources of record, the regeneration commands and the checksum checks are in [../artifacts/README.md](../artifacts/README.md).
