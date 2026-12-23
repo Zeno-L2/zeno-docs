@@ -4,13 +4,13 @@
 
 **Normative source:** [phase-2/SPEC.md](../phase-2/SPEC.md) §10 and [smt-v2-proof-format.md](../artifacts/smt-v2-proof-format.md) (the `smt-v2` tree and its proof); [phase-1/SPEC.md](../phase-1/SPEC.md) §4.6 (the executor's L1 read path); the go-zenon code in `common/trie`, `chain/state_tree.go`, `verifier/momentum.go` and `light/`.
 
-The momentum state root is a 32-byte hash of all go-zenon consensus state, written into every momentum header and signed by the producing pillar. It lets anyone prove that a key holds a value, or holds nothing, at a given height, with no trust in the node that answers once the client trusts the header (§7). The executor and every Zeno client read Settlement storage through it.
+The momentum state root is a 32-byte hash of every account's token balances and every embedded contract's storage, written into every version-3 momentum header and signed by the producing pillar. It lets anyone prove that a balance or storage key holds a value, or holds nothing, at a given height, with no trust in the node that answers once the client trusts the header (§7). The executor and every Zeno client read Settlement storage through it.
 
 ## 1. What it is and the problem it solves
 
 Ask a node for an address balance or a Settlement batch record, and it returns a value. Without a state root you cannot check that value except by replaying the whole chain. The header commits to each momentum's write-set through `ChangesHash`, but a diff cannot prove one current fact.
 
-The state root fixes this. Every node keeps all consensus state in one hash tree, and the hash at the top is a fingerprint of the entire state: change any value and the root changes. From momentum version 3 the producing pillar writes that root into the header it signs. Two parties who agree on a root agree on the whole state, and a node can hand out a small proof for any key that verifies against the header alone.
+The state root fixes this. Every node keeps those balances and that storage in one hash tree, and the hash at the top is a fingerprint of all of it: change any value and the root changes. From momentum version 3 the producing pillar writes that root into the header it signs. Two parties who agree on a root agree on every value in the tree, and a node can hand out a small proof for any such key that verifies against the header alone. A key outside those two categories is never in the tree, so its absence proof says nothing about it.
 
 The root is history-independent: replay from genesis and a build from a synced database give the same root.
 
@@ -30,7 +30,7 @@ An absence proof ends at the empty tree, or at another key's leaf whose path agr
 
 **The tree.** `common/trie` is `smt-v2`, a binary sparse Merkle tree over 32-byte paths with SHA3-256 throughout and only branch nodes: a node splits on the lowest bit at which two of its leaves' paths differ, so a walk passes about `log₂ n` nodes, not 256. A leaf sits at `path = sha3(dbkey)` and hashes as `sha3(0x00 ‖ path ‖ value_len ‖ sha3(value))`; a node hashes as `sha3(0x01 ‖ level ‖ left ‖ right)`, `level` the bit it splits on; the empty tree's root is 32 zero bytes, and no node has an empty child. `trie.NodeTree` stores nodes content-addressed and shared across versions, with a root per height, so a reorg can undo a version and historical heights stay readable.
 
-**What it commits to.** The tree folds exactly the write-set that `ChangesHash` commits to, minus the three momentum-frontier metadata keys. `trie.FoldFilter` fixes that rule for every build path.
+**What it commits to.** The tree folds two categories of the write-set that `ChangesHash` commits to and nothing else: the token balances of every account and the storage of the embedded contracts. `foldKeep` in `common/trie/momentum_fold.go` fixes that rule for every build path.
 
 **The header field.** `StateRoot` is a 32-byte momentum field in `chain/nom/momentum.go`, folded into `Momentum.ComputeHash()` from momentum version 3 (`StateRootMomentumVersion`). It follows the version-2 bytes, so version-2 momentums hash and serialize unchanged.
 

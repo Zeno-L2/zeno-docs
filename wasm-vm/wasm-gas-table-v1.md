@@ -33,7 +33,7 @@ The cost scale (informative rationale):
 - `1` — trivial: integer constants, local access, `i32`/`i64` add, sub, and, or, xor, shifts, rotates, all comparisons, and integer conversions.
 - `2` — light: loads and stores, `mul`, `clz`/`ctz`/`popcnt`, global access, `select`, `memory.size`.
 - `5` — integer `div`/`rem` (variable-latency division) and the base cost of `memory.grow`.
-- Control transfer is modeled explicitly: `br`/`br_if`/`br_table` and `return` cost `2`; `call` costs `5`; `call_indirect` costs `10` (table bounds check, type check, dispatch).
+- Control transfer is modeled explicitly: `br`/`br_if`/`br_table` and `return` cost `2`; `call` costs `78`; `call_indirect` costs `79` (table bounds check, type check, dispatch), both sized on the reference hardware (§10).
 
 ---
 
@@ -50,7 +50,7 @@ The cost scale (informative rationale):
 
 ## 4. Surcharges
 
-Two instructions carry a size-dependent surcharge on top of their base table cost. Control transfers carry none: `call` costs `78` and `call_indirect` `79` as base table costs, sized on the reference hardware (§4a) so that a loop of plain calls to a function with no locals runs within 2× the time its gas buys.
+Two instructions carry a size-dependent surcharge on top of their base table cost. Control transfers carry none: `call` costs `78` and `call_indirect` `79` as base table costs, sized on the reference hardware (§10) so that a loop of plain calls to a function with no locals runs within 2× the time its gas buys.
 
 **Normative:**
 

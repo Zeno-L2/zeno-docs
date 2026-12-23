@@ -1,6 +1,6 @@
 # Phase 2 — Validity proofs on mainnet
 
-**Status:** Planning. Epic 01 (groundwork) is built and pushed; epics 02 to 05 are to build.
+**Status:** Building. Epic 01 (groundwork) is built and pushed; epics 02 to 05 are to build.
 
 Phase 2 makes Zeno a ZK rollup: every batch carries a validity proof, Settlement verifies it at `SubmitBatch`, and acceptance is finality. No executor, committee or watcher is trusted for correctness, and Settlement never executes a runtime. Phase 2 is the mainnet release; Phase 1 stays on test networks.
 
@@ -13,4 +13,4 @@ Phase 2 makes Zeno a ZK rollup: every batch carries a validity proof, Settlement
 | [tickets/](tickets/README.md) | Implementation tickets, one epic per stage of SPEC.md §25; epic 01 (groundwork) built and pushed, epics 02–05 outlined |
 | [improvements/](improvements/README.md) | One draft ticket per improvement to the Phase 1 design, from feedback and from the second-domain work; these come before the Phase 2 tickets |
 
-SPEC.md is in the shape of [../phase-1/SPEC.md](../phase-1/SPEC.md); sections it carries unchanged are marked for a verbatim merge pass, and sections that wait on a research item are marked open. Implementation tickets follow the specification. The research the outline draws on lives in [../research/proving/](../research/proving/README.md).
+SPEC.md is in the shape of [../phase-1/SPEC.md](../phase-1/SPEC.md); text it carries from there is marked as carried, and rules that wait on a research item or a ticket are marked open. Implementation tickets follow the specification. The research the outline draws on lives in [../research/proving/](../research/proving/README.md).
