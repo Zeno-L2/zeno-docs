@@ -1,6 +1,6 @@
 # Phase 1 activation runbook
 
-**Status: draft.** Every devnet step was run on the local devnet of zeno-devnet. The runs are recorded in "Devnet run record" at the end.
+**Status: draft.** Every devnet step was run on the local devnet of zeno-devnet. The runs are recorded in "Devnet run record" at the end. On release 0.1.1 only B.1 to B.10, D.1, D.3 and the flows of F.9 have run. The other steps last ran on earlier commits, some of them in an earlier form, and their text now follows the code of the release.
 
 Testnet activation is a later ticket. This runbook is its input, and it is not part of Ticket E2-27.
 
@@ -24,12 +24,14 @@ The Devnet markers:
 
 - `run`: the step's own command or call ran on the devnet as written.
 - `run by <step id>`: on the devnet, the command of the named earlier step performs this step, so it has no command of its own there. The Check still runs.
-- `devnet only`: a public network skips the step (wipe, the scripted flows, the vault-testhook deploy, stopping the executor).
+- `devnet only`: a public network skips the step (wipe, the scripted flows, the vault-testhook deploy and its call, stopping the executor and relaying by hand).
 - `not run on devnet`: a public-network step, written out but not run.
+
+**Calls that wait a delay are sent twice.** They are `SetAssetConfig`, `SetPeripheryConfig`, `SetDomainConfig` and a `RegisterDomain` that changes `runtimeConfig`. The first send only records the change. The same call, sent again once the delay has passed and at most 8,640 momentums later, applies it; a later send starts over (go-zenon `vm/embedded/implementation/settlement.go:203-237`). One send alone changes nothing. While the network or the domain is paused the second send is refused, and the delay then counts from the end of the pause. `SoftDelay` below is 8,640 momentums on testnet and 6 on the devnet build.
 
 A rollback step carries its own marker. It is `run` only when a flow or the console run exercises it, and otherwise `not run on devnet`.
 
-The devnet commands run from the zeno-devnet checkout. `URL` below is the node's HTTP RPC: `http://127.0.0.1:35997` on the devnet, the testnet node's URL on testnet.
+The devnet commands run from the zeno-devnet checkout. `URL` below is the node's HTTP RPC: `http://127.0.0.1:35997` on the devnet, the testnet node's URL on testnet. `status` reads the devnet only: on testnet, check B.3 to B.5 with `embedded.plasma.get` for the address, and B.7 with `embedded.settlement.getExecutorSet`.
 
 The devnet publishes every port on `127.0.0.1` only, so only the Docker host reaches it. zeno-devnet's override replaces the ports of go-zenon's services, so `DEVNET_BIND_ADDRESS` and the `DEVNET_*_PORT` variables do not move them (zeno-devnet `docker/go-zenon.override.yml:5-31`), and the gateways publish on `127.0.0.1` too (`docker-compose.yml:73,108,132`). `status` prints a `FAIL ports` line for any container of the project that publishes on another host IP (`scripts/devnet.sh:276-288`). The devnet keys are public, so a port open on a shared network would let any host on it publish to the devnet. The zeno-devnet line numbers in this runbook are at zeno-devnet ffe87b4; every file they cite is the same at 16c2520.
 
@@ -37,17 +39,17 @@ The devnet publishes every port on `127.0.0.1` only, so only the Docker host rea
 
 ### A.1 Release the sporks
 
-- **Call or command**: the spork release flow of go-zenon `common/types/spork.go:18-31`, once per spork: placeholder id, governance `CreateSpork`, the real id in `spork.go`, a coordinated binary release, `ActivateSpork`, enforcement. Settlement needs three: `StateRootSpork`, `EmbeddedRefundSpork` and `OffchainExecutionSpork` (go-zenon `vm/embedded/embedded.go:359`, Phase 2 SPEC §5.1). `StateRootSpork` enforces before `OffchainExecutionSpork`, and `DynamicPlasmaSpork` before `StateRootSpork`; no code checks the second rule, so governance keeps it.
-- **Expected**: the three sporks are active and enforced, with `StateRootSpork` before `OffchainExecutionSpork`. While any of the three is not enforced, Settlement's address resolves to no contract and every call to it fails.
+- **Call or command**: the spork release flow of go-zenon `common/types/spork.go:18-31`, once per spork: placeholder id, governance `CreateSpork`, the real id in `spork.go`, a coordinated binary release, `ActivateSpork`, enforcement. Settlement needs three: `StateRootSpork`, `EmbeddedRefundSpork` and `OffchainExecutionSpork` (go-zenon `vm/embedded/embedded.go:359`, Phase 2 SPEC §5.1). `StateRootSpork` enforces before `OffchainExecutionSpork`, and `DynamicPlasmaSpork`, a placeholder in this release too, before `StateRootSpork`; no code checks either order, so governance keeps it. Before `ActivateSpork` for `StateRootSpork`, every pillar's node has built its state tree up to the chain height: its `state-tree build batch` log lines have reached it, after which they are written at debug level only, and no `background state-tree build stopped` line follows (go-zenon `chain/state_tree.go:704-717`). Do not wait for `state tree reached the chain frontier`, which comes only once the spork enforces. A node whose tree is behind then accepts no new momentum. Enforcement starts 6 momentums after `ActivateSpork`, and activation cannot be undone.
+- **Expected**: all four sporks are active and enforced: `DynamicPlasmaSpork`, then `StateRootSpork`, then `OffchainExecutionSpork`, and `EmbeddedRefundSpork` before Settlement is used. While any of the three is not enforced, Settlement's address resolves to no contract and every call to it fails.
 - **Check**: `embedded.spork.getAll` with params `[0, 20]` lists each spork with `activated` and `enforcementHeight`. Compare the enforcement heights, `DynamicPlasmaSpork`'s included.
 - **Rollback or pause**: A.4.
 - **Devnet**: `not run on devnet`
 
 ### A.2 Confirm the network administrator address
 
-- **Call or command**: run `go version -m <znnd>` on the released binary, then read `types.NetworkAdmin` in the source at the release commit (go-zenon `common/types/address.go:116`, which names another constant of the same file). The source constant cannot show the binary's build tags. A `devnet` build (`common/types/address_devnet.go:9`) replaces it with devnet index 1, whose key derives from the public devnet mnemonic, and cuts `MinAdministratorDelay` to 12 and `WithdrawalDelayMin` to 30 (`vm/constants/embedded_devnet.go:18-20`). The address has no on-chain setter, so SPEC §25.2 requires this check before activation.
+- **Call or command**: run `go version -m <znnd>` on the released binary, then read `types.NetworkAdmin` in the source at the release commit (go-zenon `common/types/address.go:116`, which names another constant of the same file). The source constant cannot show the binary's build tags. A `devnet` build (`common/types/address_devnet.go:9`) replaces it with devnet index 1, whose key derives from the public devnet mnemonic, and cuts `MinAdministratorDelay` to 12 and `WithdrawalDelayMin` to 30 (`vm/constants/embedded_devnet.go:18-20`). The address has no on-chain setter, so SPEC §25.2 requires this check before activation. Then give the console the address: it takes the administrator from the node's chain id, knows ids 1 and 69 only, and on any other chain keeps the Admin area closed, so it could send none of the pauses below. Copy the entry of chain 1 in zeno-console `src/config.ts:57-74` to the testnet's chain id, put this address in it, and build the console.
 - **Expected**: the address is the intended Phase 1 administrator, and the binary is not a `devnet` build.
-- **Check**: the `go version -m` output shows no `-tags` build setting that contains `devnet`, and `vcs.revision` equals the release commit. The source constant at that commit is the intended address. Both are recorded in the run record. After B.6, `getDomainInfo` for domain 1 reads back the registration: B.6 is sent from this address and succeeds only if the binary's `NetworkAdmin` equals it (go-zenon `vm/embedded/implementation/settlement.go:328`). No deposit is accepted before that read.
+- **Check**: the `go version -m` output shows no `-tags` build setting that contains `devnet`, and the `Commit hash` that `<znnd> version` prints equals the release commit (the release build stamps it and turns off Go's own `vcs.revision`, go-zenon `.github/workflows/znn_builder.yml:114-117`). The source constant at that commit is the intended address. Both are recorded in the run record. After B.6, `getDomainInfo` for domain 1 reads back the registration: B.6 is sent from this address and succeeds only if the binary's `NetworkAdmin` equals it (go-zenon `vm/embedded/implementation/settlement.go:328`). No deposit is accepted before that read.
 - **Rollback or pause**: none. Cut a new binary release if the address is wrong.
 - **Devnet**: `not run on devnet`
 
@@ -63,7 +65,7 @@ The devnet publishes every port on `127.0.0.1` only, so only the Docker host rea
 
 - **Call or command**: before `ActivateSpork`, do not activate. After enforcement, pause both scopes globally, then set domain 1 `PAUSED` (B.11).
 - **Expected**: the global pause halts batch submission, every new input, withdrawal relay and release, fee settlement and `CollectReward` (go-zenon `vm/embedded/implementation/settlement.go:1404,1857,2197,2317,1074,1216`). A refused deposit or call returns its value. A pause lapses by itself after `MaxPauseDuration`, 60,480 momentums or 7 days (420 momentums on the devnet build), and the same scope cannot be set again for `PauseCooldown`, 8,640 momentums (60), after it ends. The `PAUSED` status of B.11 does not lapse, and it keeps new value out after the pause has ended.
-- **Check**: `embedded.settlement.getPauseState` with params `[]` shows `global` with `submitPaused: true` and `relayPaused: true`, which mean in force now, and `submitEndHeight` and `relayEndHeight`, the heights at which they lapse. After B.11, `getDomainInfo` shows `status` `1`, which is `PAUSED` (go-zenon `vm/embedded/definition/settlement.go:414-417`). Before the human approves each Pause send, the wallet popup's signer equals the A.2 address. The console reports a send signed by any other account as "Published, refused", and it reports a Pause as sent only once `getPauseState` shows it (zeno-console `src/core/admin-service.ts:94-106,204-240`). The pause holds only once the read shows it.
+- **Check**: `embedded.settlement.getPauseState` with params `[]` shows `global` with `submitPaused: true` and `relayPaused: true`, which mean in force now, and `submitEndHeight` and `relayEndHeight`, the heights at which they lapse. After B.11, `getDomainInfo` shows `status` `1`, which is `PAUSED` (go-zenon `vm/embedded/definition/settlement.go:414-417`). Before the human approves each Pause send, the wallet popup's signer equals the A.2 address. The console reports a send signed by any other account as "Published, refused", and it reports a Pause as sent only once `getPauseState` shows it (zeno-console `src/core/admin-service.ts:94-120,204-240`, `src/pages/Admin.vue:123`). The pause holds only once the read shows it.
 - **Rollback or pause**: none.
 - **Devnet**: `not run on devnet`
 
@@ -71,7 +73,7 @@ The devnet publishes every port on `127.0.0.1` only, so only the Docker host rea
 
 ### B.1 Wipe the devnet
 
-- **Call or command**: `scripts/devnet.sh wipe`
+- **Call or command**: `scripts/devnet.sh wipe`. Skip it on a checkout that has never run `up`: the Compose files it reads are not there yet, and it exits 1.
 - **Expected**: the containers, volumes and console state are gone.
 - **Check**: `docker ps -a --filter label=com.docker.compose.project=zeno-devnet` lists nothing.
 - **Rollback or pause**: none.
@@ -127,15 +129,15 @@ The devnet publishes every port on `127.0.0.1` only, so only the Docker host rea
 
 ### B.8 Approve the DA mode
 
-- **Call or command**: none on a fresh chain: registering the domain approves `BEST_EFFORT` (go-zenon `vm/embedded/implementation/settlement.go:402`). When the domain holds other modes, `SetApprovedDAModes(1, [BEST_EFFORT])` from the administrator (`src/configure.ts:67-72`). It takes effect after `SoftDelay`, which is 6 momentums on the devnet build and 8,640 on a non-devnet build.
-- **Expected**: domain 1 approves `BEST_EFFORT` only.
+- **Call or command**: none. Registering the domain approves `BEST_EFFORT`, the only mode there is (go-zenon `vm/embedded/implementation/settlement.go:402,716-721`).
+- **Expected**: domain 1 approves `BEST_EFFORT`.
 - **Check**: C.6.
-- **Rollback or pause**: C.9.
+- **Rollback or pause**: none.
 - **Devnet**: `run by B.2`
 
 ### B.9 Set the ZNN asset limit
 
-- **Call or command**: `SetAssetConfig(1, <ZNN asset id>, MaxBatchWithdrawal)` from the administrator (`src/configure.ts:73-78`). It takes effect after `SoftDelay`.
+- **Call or command**: `SetAssetConfig(1, <ZNN asset id>, MaxBatchWithdrawal)` from the administrator (`src/configure.ts:73-78`), sent twice, `SoftDelay` apart (Conventions). Until the second send, every ZNN deposit is refused.
 - **Expected**: ZNN is custodyable on domain 1 with the C.3 limit.
 - **Check**: C.3.
 - **Rollback or pause**: C.10.
@@ -143,7 +145,7 @@ The devnet publishes every port on `127.0.0.1` only, so only the Docker host rea
 
 ### B.10 Set the byte prices
 
-- **Call or command**: `SetPeripheryConfig(znnPerByteOfPayload, znnPerByteOfState, fallbackDelay)` from the administrator, with 1,000, 1,000 and 15 on the devnet (`src/configure.ts:79-84`, `src/devnet.ts:43-47`). It takes effect after `SoftDelay`. Until it does, no chunked input can be finalized, no storage bought, and no member but the primary may submit.
+- **Call or command**: `SetPeripheryConfig(znnPerByteOfPayload, znnPerByteOfState, fallbackDelay)` from the administrator, with 1,000, 1,000 and 15 on the devnet (`src/configure.ts:79-84`, `src/devnet.ts:43-47`). It is sent twice, `SoftDelay` apart (Conventions). Until the second send, no chunked input can be finalized, no storage bought, and no member but the primary may submit.
 - **Expected**: the two prices are the C.4 and C.5 values and the fallback delay is the C.11 value.
 - **Check**: C.4, C.5 and C.11.
 - **Rollback or pause**: C.9.
@@ -151,7 +153,7 @@ The devnet publishes every port on `127.0.0.1` only, so only the Docker host rea
 
 ### B.11 Roll back or pause the bring-up
 
-- **Call or command**: set domain 1 `PAUSED` through `RegisterDomain` status. It applies at once, outside any time challenge (go-zenon `vm/embedded/implementation/settlement.go:462-467`).
+- **Call or command**: set domain 1 `PAUSED` through `RegisterDomain` status, with every other field as `getDomainInfo` returns it: Settlement refuses the call when a fixed field or a delay differs, and the console's form starts `proposerPolicy` at 0 while domain 1 holds 3 (`settlement.go:416-430`, zeno-console `src/core/admin-actions.ts:339`). It applies at once, outside any time challenge (go-zenon `vm/embedded/implementation/settlement.go:462-467`).
 - **Expected**: domain 1 accepts no new value: of the inputs, only a `CallL2` with nothing attached still enters, so users can still withdraw (`settlement.go:1399-1418,2891`). Batches and withdrawals continue while the domain is `PAUSED`: a `PAUSED` domain still accepts `SubmitBatch` (go-zenon `vm/embedded/implementation/settlement_test.go:2054`), and a relay does not read the status. `PAUSE_SUBMIT` and `PAUSE_RELAY` (C.10) are the only controls that stop them.
 - **Check**: `getDomainInfo` shows `status` `1`, which is `PAUSED`.
 - **Rollback or pause**: none.
@@ -161,7 +163,7 @@ On the devnet the rollback of the whole stage is B.1, then B.2.
 
 ## C. Parameters
 
-Phase 1 never activates on mainnet (SPEC §1), so the "pre-mainnet" values are the values the testnet activation uses. The devnet uses the testnet value unless a flow would then not finish in practical time. The testnet keeps today's placeholder ceilings, because SPEC §25.2 and go-zenon `vm/constants/settlement.go:41-43` finalize them before mainnet, which Phase 1 never reaches. Every value below is inside its bound on both builds.
+Phase 1 never activates on mainnet (SPEC §1), so the "pre-mainnet" values are the values the testnet activation uses. The devnet uses the testnet value unless a flow would then not finish in practical time. The testnet keeps today's placeholder ceilings, because SPEC §25.2 and go-zenon `vm/constants/settlement.go:41-43` finalize them before mainnet, which Phase 1 never reaches. Every value below is inside its bound on the build it is for.
 
 Line numbers in the Core bounds column are go-zenon `vm/constants/settlement.go` unless named otherwise. The Check column reads `embedded.settlement` methods over JSON-RPC, so the same check works on testnet with another `URL`:
 
@@ -177,17 +179,17 @@ curl -s -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method"
 | `znnPerByteOfPayload` | `SetPeripheryConfig` | `ZnnPerByteOfPayloadFloor` 1 to `ZnnPerByteOfPayloadCeiling` 100,000,000 (placeholder), `:119,121,181-186` | 1,000 base units per byte | same | Testnet ZNN has no market value, so the price only deters spam: a 256 KiB deploy costs 2.62 ZNN. The measured-cost derivation of SPEC §32 is a mainnet requirement. | `getPeripheryConfig` (`:383`), params `[]`, field `znnPerByteOfPayload` |
 | `znnPerByteOfState` | `SetPeripheryConfig` | `ZnnPerByteOfStateFloor` 1 to `ZnnPerByteOfStateCeiling` 100,000,000 (placeholder), `:122,124,190-195` | 1,000 base units per byte | same | Same reason. One 96-byte balance leaf costs 0.00096 ZNN. | `getPeripheryConfig`, params `[]`, field `znnPerByteOfState` |
 | Fallback delay `T` | `SetPeripheryConfig` | `FallbackDelayMin` 60 to `FallbackDelayMax` 2,160 (6 and 15 on the devnet build, `embedded_devnet.go:23-24`), `:99,103,135-137` | 180 momentums (30 minutes) | 15 (devnet `FallbackDelayMax`) | How long a domain's inputs wait with no batch accepted before any active member may submit. 180 is the value of Phase 2 SPEC §6.2. On the devnet a fee epoch is 60 momentums, so `T` must be shorter for a fallback to open in it. | `getPeripheryConfig`, params `[]`, field `fallbackDelay` |
-| Approved DA modes (domain 1) | `SetApprovedDAModes` | none: a set of DA mode values, not a bounded number | `[BEST_EFFORT]` | same | The Phase-1 DA mode the executor serves. | `getDomainInfo`, params `[1]`, field `approvedDAModes` |
+| Approved DA modes (domain 1) | `RegisterDomain` sets it | none: a set of DA mode values, not a bounded number | `[BEST_EFFORT]` | same | The Phase-1 DA mode the executor serves. | `getDomainInfo`, params `[1]`, field `approvedDAModes` |
 | `max_input_gas` (domain 1) | `RegisterDomain`, in `runtimeConfig` | below 2^63 − 1 (`IsInputGasInBounds`, `:169-171`) | 100,000,000 | same | Ticket E2-29 set it on the reference hardware: one input runs for at most about 0.7 s and a worst-case batch of 64 for about 43 s (SPEC §25.1). A later change is a `runtimeConfig` change and waits the runtime-upgrade delay. | `getDomainInfo`, params `[1]`, field `runtimeConfig`: base64 of the encoded `RuntimeConfig`, which the SDK's `decodeRuntimeConfig` reads |
 | Network administrator address | none: build-time `types.NetworkAdmin` | none | the address in the released binary (go-zenon `common/types/address.go:116`), confirmed in A.2 | devnet index 1, `z1qq6eg8n43g032hanpsfp02qcdmv7zfj3y2lt5d` (`common/types/address_devnet.go:9`) | SPEC §25.2 requires confirming the released binary's address before activation, since it has no on-chain setter. | no RPC read: on testnet the `go version -m` result and the source constant of A.2 (go-zenon `address.go:116`), on the devnet `address_devnet.go:9` |
 
 Also recorded here:
 
-- `MaxBatchMint` (SPEC §25.2, reserved): not set, because ESCROW is the only custody mode and nothing reads it (`:111-116`).
+- `MaxBatchMint` (SPEC §25.2, reserved): not set, because ESCROW is the only custody mode and nothing reads it (`:112-116`).
 - `MinAdministratorDelay` / `MinSoftDelay`: 17,280 / 8,640 on a non-devnet build; 12 / 6 on the devnet build (`vm/constants/embedded_devnet.go:18-19`), so a two-step admin call takes about 2 minutes.
 - `MaxPauseDuration` / `PauseCooldown`: 60,480 / 8,640 on a non-devnet build; 420 / 60 on the devnet build (`embedded_devnet.go:27-28`).
 - `FeeEpochMomentums` / `UpdateMinNumMomentums`: 8,640 / 300 on a non-devnet build; 60 / 30 on the devnet build, so `flow:fees` settles an epoch in about 15 minutes.
-- Domain 1 registration fields: `src/devnet.ts:63-113`, identical on both networks except the two delays. Settlement derives domain 1's `stfSpecHash` from them on both networks, and `getDomainInfo` returns it; the testnet run record holds the value. The executor's `workers[].stfSpecHash` is a separate, required setting that only tags the worker's snapshots: a worker refuses to load a snapshot tagged with another value (zeno-executor `internal/state/snapshot.go:266`), so it stays the same for the life of a domain directory. The devnet sets the placeholder `00…01` there (zeno-devnet `src/devnet.ts:34-36`), which is devnet only and never used on testnet.
+- Domain 1 registration fields: `src/devnet.ts:63-113`, identical on both networks except the two delays. Settlement derives domain 1's `stfSpecHash` from them on both networks, and `getDomainInfo` returns it; the testnet run record holds the value. The executor's `workers[].stfSpecHash` is a separate, required setting that only tags the worker's snapshots: a worker refuses to load a snapshot tagged with another value (zeno-executor `internal/state/snapshot.go:266`), so it stays the same for the life of a domain directory. The devnet sets the placeholder `00…01` there (zeno-devnet `src/devnet.ts:34-36`), which is devnet only and never used on testnet. On testnet set it once, to the `stfSpecHash` `getDomainInfo` returns after B.6, and keep it when the `runtimeConfig` changes.
 - Fused QSR: 10,000 QSR each for admin, executor, user and pillar dev1's block producer on the devnet (`src/devnet.ts:57`, `src/configure.ts:49-53`); testnet amounts are not run on devnet.
 
 ### C.1 Withdrawal delay
@@ -232,10 +234,10 @@ Also recorded here:
 
 ### C.6 Approved DA modes
 
-- **Call or command**: the `SetApprovedDAModes` of B.8.
+- **Call or command**: the approval of B.8.
 - **Expected**: `[BEST_EFFORT]` on both networks. The read returns the number, so `[0]` means `[BEST_EFFORT]`.
 - **Check**: the table's `getDomainInfo` read, field `approvedDAModes`.
-- **Rollback or pause**: C.9.
+- **Rollback or pause**: none.
 - **Devnet**: `run by B.8`
 
 ### C.7 `max_input_gas`
@@ -256,7 +258,7 @@ Also recorded here:
 
 ### C.9 Roll back a parameter
 
-- **Call or command**: re-send the setter with the earlier value and wait for its delay.
+- **Call or command**: send the setter with the earlier value, wait for its delay, and send it again (Conventions). A shorter delay waits out the delay it replaces.
 - **Expected**: the earlier value is back.
 - **Check**: the table's read for that parameter.
 - **Rollback or pause**: none.
@@ -282,7 +284,7 @@ Also recorded here:
 
 ### D.1 Executor start and catch-up
 
-- **Call or command**: `scripts/devnet.sh:246-262` sends the missing configuration, starts the executor and the gateway, and waits up to 5 minutes for `zeno_getHead` to return `OK`.
+- **Call or command**: `scripts/devnet.sh:246-262` sends the missing configuration, starts the executor and the gateway, and waits up to 5 minutes for `zeno_getHead` to return `OK`. On testnet, start an executor built without `-tags devnet` (zeno-executor `docs/executor.md:8`). The devnet images carry that tag, and with it a fee epoch is 60 momentums, so on testnet they would compute the wrong primary once the set has two members.
 - **Expected**: `gateway OK`.
 - **Check**: `scripts/devnet.sh status` prints `ok container executor`, `ok container gateway` and `ok gateway`.
 - **Rollback or pause**: D.3.
@@ -290,7 +292,7 @@ Also recorded here:
 
 ### D.2 Stand up the public gateway
 
-- **Call or command**: Ticket E2-22, after H.1 is published.
+- **Call or command**: Ticket E2-22, after H.1 is published. The gateway too is built without `-tags devnet` (D.1). The node behind it runs with `StateTreeArchive = true`, set before domain 1's first batch (zeno-executor `docs/gateway.md:38`). A default node keeps about 2 days of state, so the check below passes at first and the gateway fails later, once the domain's history is longer than that.
 - **Expected**: the public gateway serves domain 1 with status `OK`. It opens only after the H.1 disclosure is public, because E and F take deposits.
 - **Check**: `zeno_getHead` returns `OK` from the public endpoint.
 - **Rollback or pause**: D.3.
@@ -310,7 +312,7 @@ Preparation, done once by the human before E.1:
 
 1. In nom-webwallet `feature/wallet-connect` at the commit in the run record: `npm install`, `npm run build:extension`, load `dist-extension/` unpacked in Chrome. No `.env` is needed, because the console uses the injected provider, not WalletConnect.
 2. Devnet only: in the wallet, import the devnet mnemonic (`src/devnet.ts:115-117`) with any password, add accounts until index 1 and 8 show, and set chain id 69, network id 69, node `ws://localhost:35998`. The devnet mnemonic and every key in zeno-devnet are public. They must never hold testnet funds. On testnet the operator uses the operator's own accounts and the testnet chain id and node.
-3. Devnet only for the values: in the console at `http://127.0.0.1:36003` (zeno-devnet `scripts/devnet.sh:20-25`), the same network in the network indicator; gateway `http://127.0.0.1:35999` and domain 1 in Settings; the index 1 address as "Administrator address". On testnet the "Administrator address" is the A.2 address.
+3. Devnet only for the values: in the console at `http://127.0.0.1:36003` (zeno-devnet `scripts/devnet.sh:20-25`), the same network in the network indicator; gateway `http://127.0.0.1:35999` and domain 1 in Settings. On testnet use the console built in A.2, which knows the testnet's administrator.
 4. Keep Chrome out of macOS native fullscreen (nom-webwallet `README.md:78`), and expect an unlock prompt after 30 idle minutes.
 5. Keep `vault.wasm`, `vault.interface.json`, `vault-testhook.wasm` and `vault-testhook.interface.json` from `zeno-contract-sdk-rs/examples/vault/artifacts/` to hand.
 
@@ -323,8 +325,8 @@ The ZNN asset id is `0000000000000000000000000000000000000000000014e66318c6318c6
 The record notes per send:
 
 - Input sends (E.2's Finalize, E.3, F.1, F.2's Finalize and BuyStorage, F.3, F.4): the human opens each send's `/tx` page and records the stage reached, the receipt badge and whether any field shows "(unchecked)". Finalized with a Verified badge and no "(unchecked)" mark is the evidence that the receipt passed the console's check at `finalized`. The tester reads `zeno_getReceipt` for each send and records the stage reached, `pending`, `latest` or `finalized`, with `verified` and the status.
-- L1-only sends (the Start and chunks of E.2 and F.2, F.6 Relay and Release, F.8 Pause and Resume) end at Received on the `/tx` page, which shows no Executed step for them (zeno-console `src/components/SendStages.vue:21`). A Start and its chunks stage a payload in Settlement and are not inputs, so they have no receipt. The record notes Received plus one Settlement read by the tester, named in the step.
-- F.6's Relay is root-checked: the Withdrawals view rebuilds the outbox root from the inclusion proof and matches it to Settlement's batch before it sends (zeno-console `src/core/withdrawal-read-service.ts:90-109`).
+- L1-only sends (the Start and chunks of E.2 and F.2, F.6 Relay and Release, F.8 Pause and Resume) end at Received on the `/tx` page, which shows no Executed step for them (zeno-console `src/components/SendStages.vue:21`). A Start and its chunks stage a payload in Settlement and are not inputs, so they have no receipt. For F.6 and F.8 the record notes Received plus one Settlement read by the tester, named in the step.
+- F.6's Relay is root-checked: the Withdrawals view rebuilds the outbox root from the inclusion proof and matches it to Settlement's batch before it sends (zeno-console `src/core/withdrawal-read-service.ts:90-112`).
 
 The `/tx` page checks each receipt with the zeno-client-ts receipt verifier (zeno-client-ts `src/gateway/verify.ts:587`, zeno-console `src/core/tx-tracker-service.ts:197`). At every stage it binds the receipt to the node's copy of the send block. From Submitted on it also checks the receipt against the batch Settlement accepted, and its return data, events and outbox items against the receipt's roots. So the receipt and proof criterion covers console-run inputs as well as the scripted flows.
 
@@ -354,7 +356,7 @@ The `/tx` page checks each receipt with the zeno-client-ts receipt verifier (zen
 
 ### E.4 Pause and replace a defective vault
 
-- **Call or command**: the vault has no pause or owner (zeno-contract-sdk-rs `examples/vault/src/lib.rs`), so the only controls are domain-wide: `PAUSE_SUBMIT`, `PAUSE_RELAY` or domain status `PAUSED` (A.4, B.11). They stop every contract in domain 1, not one vault, and `PAUSE_RELAY` also stops withdrawals from the defective vault. Then deploy the fixed vault as a new contract. The vault is immutable.
+- **Call or command**: the vault has no pause or owner (zeno-contract-sdk-rs `examples/vault/src/lib.rs`), so the only controls are domain-wide: `PAUSE_SUBMIT`, `PAUSE_RELAY` or domain status `PAUSED` (A.4, B.11). They reach every contract in domain 1, not one vault: `PAUSE_SUBMIT` stops all of them, `PAUSE_RELAY` stops every withdrawal, the defective vault's included, and `PAUSED` stops new value and deploys, while calls with nothing attached still run. A deploy needs both `PAUSE_SUBMIT` lifted and the status `ACTIVE`, so restore them before you deploy the fixed vault as a new contract. The vault is immutable.
 - **Expected**: users move to the new vault. An immutable vault leaves users only its own methods. If the defect blocks them, users cannot exit the defective vault, and the new contract starts with its own state and balances.
 - **Check**: the new vault's `/contracts/1/<id>` page.
 - **Rollback or pause**: none.
@@ -384,13 +386,13 @@ The `/tx` page checks each receipt with the zeno-client-ts receipt verifier (zen
 - **Expected**: the send reaches Executed (`pending`), Submitted (`latest`) and Finalized (`finalized`), and the `/tx` page reaches Finalized with the receipt badge Verified.
 - **Check**: the tester reads `zeno_getReceipt` at `latest`, then the batch's `isFinalized` and the receipt at `finalized`.
 - **Rollback or pause**: none.
-- **Devnet**: `run`
+- **Devnet**: `devnet only`
 
 ### F.4 Withdrawal call
 
 - **Call or command**: the human opens the Call tab of the E.2 vault and calls `withdraw(<ZNN asset id>, 50000000, <index 9 address>)`.
 - **Expected**: the send reaches Executed (`pending`), Submitted (`latest`) and Finalized (`finalized`), and the `/tx` page reaches Finalized with the receipt badge Verified.
-- **Check**: the tester reads `zeno_getReceipt` at `latest`, then the batch's `isFinalized` and the receipt at `finalized`.
+- **Check**: the tester reads `zeno_getReceipt` at `latest`, then the batch's `isFinalized` and the receipt at `finalized`. On testnet, where F.3 and F.5 to F.7 are skipped, the executor then relays and releases the withdrawal, and `getAssetInfo` shows `totalReleased` up by its amount.
 - **Rollback or pause**: none.
 - **Devnet**: `run`
 
@@ -408,7 +410,7 @@ The `/tx` page checks each receipt with the zeno-client-ts receipt verifier (zen
 - **Expected**: Relay is root-checked in the console. After the first Relay, `getReleaseQueue(1, 0, 10)` lists the F.3 refund. After the second, it lists both outbox ids. After Release, `getReleaseQueue` is empty, `totalReleased` rose by both amounts and `pendingWithdrawalReserve` is 0 (`rpc/api/embedded/settlement.go:481,449`).
 - **Check**: the tester runs `getReleaseQueue(1, 0, 10)` after each Relay, then `getReleaseQueue` and `getAssetInfo` after Release. The `/tx` page of each Relay and Release ends at Received, so the record notes Received plus the read.
 - **Rollback or pause**: none.
-- **Devnet**: `run`
+- **Devnet**: `devnet only`
 
 ### F.7 Restart the executor
 
@@ -429,14 +431,14 @@ The `/tx` page checks each receipt with the zeno-client-ts receipt verifier (zen
 ### F.9 Scripted flows
 
 - **Call or command**: `npm run flows`, the twenty-one flows in order.
-- **Expected**: every flow ends with `PASS`. A failed flow is re-run alone once.
+- **Expected**: every flow ends with `PASS`. The command stops at the first failure: re-run that flow alone once, then run the ones after it by name. Once `flow:round-robin` has run, most other flows, D.3's two and `flow:pause` among them, refuse to start until B.1 and B.2 are run again.
 - **Check**: the flow output, and `scripts/devnet.sh status` after the last flow.
 - **Rollback or pause**: F.10.
 - **Devnet**: `devnet only`
 
 ### F.10 Resume a paused domain
 
-- **Call or command**: resume `PAUSE_SUBMIT` in the Admin view. `flow:pause` also clears a pause it left.
+- **Call or command**: resume `PAUSE_SUBMIT` in the Admin view. `flow:pause` also clears a pause it left, as long as `flow:round-robin` has not run.
 - **Expected**: `getPauseState` shows domain 1 `submitPaused: false`.
 - **Check**: `getPauseState`.
 - **Rollback or pause**: none.
@@ -480,9 +482,9 @@ The `/tx` page checks each receipt with the zeno-client-ts receipt verifier (zen
 
 ### H.1 Publish the disclosure
 
-- **Call or command**: publish the SPEC §1 statement that Phase 1 is unbonded attestation on testnet, not trustless execution, with the SPEC §26 DA and trust limits. State that any active pillar may register an executor, so every registered pillar is trusted for the batches it submits (Phase 2 SPEC §6.3).
+- **Call or command**: publish the SPEC §1 statement that Phase 1 is unbonded attestation on testnet, not trustless execution, with the SPEC §26 DA and trust limits. Both texts speak of a single executor, and §1 of one that the administrator registered. In release 0.1.1 any active pillar may register one, so publish them changed to say that every registered pillar is trusted for the batches it submits (Phase 2 SPEC §6.3).
 - **Expected**: the statement is public before D.2 opens the gateway, so before any user deposits.
-- **Check**: the published page quotes the statement.
+- **Check**: the published page carries the statement as changed.
 - **Rollback or pause**: none.
 - **Devnet**: `not run on devnet`
 
