@@ -1,6 +1,7 @@
 # Ticket IMP-01 — Uncapped custody for user-issued tokens
 
 **Status:** Draft · **Repos:** zeno (SPEC), go-zenon (Settlement)
+**Absorbed into:** `../SPEC.md` v2.0.0 §12.1, §21.9, which governs wherever this draft differs. Tickets: E01-02 (`../tickets/epic-01-groundwork/`).
 
 ## Problem
 An asset is custodyable for a domain only once the administrator sets its
@@ -50,16 +51,26 @@ writes that `(domain, asset)`'s `AssetConfig` with `MaxBatchWithdrawal = MaxU256
 
 ## Trade-offs
 - A user-issued token has no per-batch loss bound. A bug in the guest program or
-  zkVM — the risk Phase 2 keeps `MaxBatchWithdrawal` for (`../SPEC.md` §4.6) —
+  zkVM — the risk Phase 2 keeps `MaxBatchWithdrawal` for (`../SPEC.md` §1) —
   can drain one domain's full deposits of that token in one batch.
 - Embedded-owned tokens, which hold the most value, keep their caps.
 
-## Open questions
-1. Which embedded contract owns the bridge-minted wrapped tokens? If it is an
-   embedded address, those tokens fall in class 1 automatically, which is the
-   intended outcome. Confirm against `go-zenon` genesis and the bridge contract.
-2. Does `SetAssetConfig` reject a user-issued asset outright, or accept only
-   `MaxU256`? Rejecting it is simpler and leaves no admin lever over the class.
+## Resolved
+1. Bridge-minted wrapped tokens are embedded-owned. The bridge mints an `Owned`
+   token pair by sending `Mint` to the token contract from `types.BridgeContract`, and
+   `Mint` requires the sender to be the token's owner (`vm/embedded/implementation/bridge.go`,
+   `token.go`). They fall in class 1 and keep administrator caps.
+2. `SetAssetConfig` rejects a user-issued asset outright (`../SPEC.md` §12.1). No
+   administrator lever exists over the class.
+
+## Phase 2 note
+With the per-contract custody ledger (`../SPEC.md` §12.1a, from the security review's C3), the loss bound of a user-issued token under a guest bug is one contract's balance of it, not the domain's whole custody; the trade-off below is read with that bound.
+
+Under `ZK_VALIDITY` the cap read is a witnessed L1 state read: the guest verifies the
+`AssetConfig` leaf against the momentum state root of the momentum whose hash is in the
+input record (`../SPEC.md` Part D §D.2). Under S1 there is no withdrawal delay, so the
+per-batch loss bound of a user-issued token is its whole domain custody at once; the
+trade-off above already accepts that.
 
 ## SPEC edits
 §5.2 (custodyable definition), §18.5 (deposit admission), §23 (`SetAssetConfig`

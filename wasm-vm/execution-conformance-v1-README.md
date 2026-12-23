@@ -19,9 +19,10 @@ vectors.
 
 1. §10.6 fixes both the §10.4 charge/size-check ordering and the per-status `gas_used` table
    (§10.6), so both are normative rather than open.
-2. `SPEC.md` §30 `OD-4`: its named remedy is a `len(ResultBlob)`-proportional pre-decode charge,
-   i.e. a `metering_version` increment, with the same blast radius — every `gas_used` and
-   every `receipt_hex`.
+2. `SPEC.md` §30 `OD-4`: its named remedy, a `len(ResultBlob)`-proportional pre-decode charge,
+   is in force under `metering_version = 1`, together with the per-input load charge (which
+   includes the two code-hash keys the runtime proves on every call) and the per-key witness
+   charge. Each moves every `gas_used` and every `receipt_hex`.
 3. §25.1's table now carries the nine structural caps this plugin enforces (§25.1), so the
    cap set is normative rather than open. It re-dates no vector in this file: the `CV-REJECT-*`
    vectors freeze §7.2's prohibited *capabilities* — WASI, floats, threads/atomics, SIMD,
@@ -55,23 +56,33 @@ vectors.
    `go.mod:6`, §6) and the `wasm-gas-table-v1` artifact at `metering_version = 1`. A bump to
    either is a consensus change and requires regenerating this file and re-running the suite
    on both CI architectures.
+8. Every `instrumented_code_hash` and `receipt.code_hash` is over an instrumenter with an
+   operand-stack limiter. Each function passes its frame size, its parameters plus declared
+   locals plus the maximum operand height of its pre-instrumentation body, to the injected entry
+   and exit helpers, and the entry faults when the live frames exceed `MaxOperandStackValues`
+   (2^20) slots. The height is the size of the operand stack of Core 1.0's validation algorithm,
+   run over every instruction, unreachable code included. A function whose frame exceeds
+   `MaxFrameSlots` (32,768) is `VALIDATION_FAILED` at deploy (`../limits.go`).
+9. `ContractEffects` blobs are decoded under the one grammar of `SPEC.md` §C.9: a blob that also parses as an `ExecutionResult` is a valid blob (`CV-ROOTS-2`).
+   The gas of every vector checked by `checkPathGas` or `checkTraceGas` is re-derived by a meter that reads `../internal/module/testdata/wasm-gas-table-v1.json` and shares no code with the instrumenter (`../gasmeter_test.go`).
 
 ## Schema
 
 Declared as Go structs (`vectorFile`, `vectorJSON`, `vectorInput`, `vectorReceipt`) in
 `../vectors_test.go`.
 
-Seven vector shapes, distinguished by `shape`:
+Eight vector shapes, distinguished by `shape`:
 
 | Shape | `input_frame_hex` | `module_wasm_hex` | `source_data_hex` | `input` | notes |
 |---|---|---|---|---|---|
-| `call` (kinds 0/1) | present | present | absent | present | full pipeline |
-| `deploy` (kinds 2-5) | absent | present | present iff kind 3 | present | code-store seeding, §15 identity; ReturnData = code_hash ‖ CodeHash (§11.3, §12) on a SUCCESS finalize or upgrade only — a rejected upgrade carries no ReturnData and no state diff, and an UNAUTHORIZED one, or a VALIDATION_FAILED one against a deployed contract, carries the target's unchanged receipt.code_hash; `pending_metadata_hex` for kinds 4/5 |
-| `ownership` (kind 6) | absent | absent | absent | present | frame absent, module absent, source data absent, input present |
-| `validation_rejection` | absent | present | absent | present | kind 4; module never runs; `VALIDATION_FAILED` with exactly one cause: the module's validation, its instrumentation, the pending metadata, or the assembly hash (`code_hash` ≠ `input.code_hash`) |
+| `call` (kinds 0/1/8) | present | present | present iff kind 8 | present | full pipeline; a kind-8 call runs the contract with the supplied bytes as the frame payload and no deposit |
+| `deploy` (kind 8 to `WASM_DEPLOYER`, `DEPLOY` or `UPGRADE`) | absent | present | present | present | code-store seeding, §15 identity; ReturnData = code_hash ‖ CodeHash (§11.3, §12) on a SUCCESS `DEPLOY` or `UPGRADE` only — a rejected upgrade carries no ReturnData and no state diff, and an UNAUTHORIZED one, or a VALIDATION_FAILED one against a deployed contract, carries the target's unchanged receipt.code_hash; `deployer_call` present; a `DEPLOY` reads no state |
+| `ownership` (kind 0 or 8 to `WASM_DEPLOYER`, `TRANSFER_OWNERSHIP`) | absent | absent | present iff kind 8 | present | module absent, input present; a deposit is refunded in full at `outbox_index` 0 on every status |
+| `validation_rejection` (kind 8 `DEPLOY`) | absent | present | present | present | module never runs; `VALIDATION_FAILED` with exactly one cause: the module's validation, its instrumentation, or the metadata |
+| `deployer_rejection` (kind 0, 1 or 8 to `WASM_DEPLOYER`) | absent | present iff `deployer_call` is present and carries bytecode | present iff kind 8 | present | `VALIDATION_FAILED` before any state read with a zero `code_hash`, and a zero `contract_id` except for a `CallL2` `UPGRADE`, whose `contract_id` is the op's; a deposit is refunded in full at `outbox_index` 0; exactly one cause: a kind-8 payload that is not `total_size` bytes or does not hash to `payload_hash`, a payload that does not decode as a `DeployerCall` (including a `Deposit`, whose empty payload does not decode), or a `DEPLOY` or `UPGRADE` in a `CallL2` |
 | `buy_storage` (kind 7) | absent | absent | absent | present | frame absent, module absent, source data absent, input present; witness set is the `0x0001` and `0x0005` leaves on every outcome |
 | `undeployed_target` (kinds 0/1) | absent | absent | absent | present | the target has no `0x0001` leaf, so no module or frame exists and nothing runs; `VALIDATION_FAILED` at `gas_used` 0 with a zero `receipt.code_hash`; the full deposit is refunded; witness set is exactly the target's `0x0001` and `0x0002` leaves, both absent |
-| `unsupported_kind` (kind 8) | absent | absent | absent | absent | `canonical_input_hex` is §27.5's 33-byte prefix |
+| `unsupported_kind` (kind 9) | absent | absent | absent | absent | `canonical_input_hex` is §27.5's 33-byte prefix |
 
 Encoding rules:
 
@@ -80,9 +91,23 @@ Encoding rules:
   fixed-width hex field can therefore only ever drop a field the vector has no value for.
 - `pre_state` and `witness_keys` are always marshalled, and the generator always assigns a
   non-nil map/slice, so a shape with neither renders `{}` and `[]`, never `null`.
+- The header's `runtime_config` holds the eleven `runtimeConfig` fields every vector runs under,
+  equal to the serialization suite's `phase1` entry.
+- `witness_forms[i]` is the `WitnessEntry` form (`SPEC.md` §14) of `witness_keys[i]`: 0 for a key
+  absent from `pre_state`, 1 when the input read the key's value, 2 for every other present key.
 - `input`'s numeric/string fields that can legitimately be zero or empty for a kind that carries
-  them (`plasma_limit`, `total_size`, `chunk_count`, `chunk_index`, `payload_hex`, `bytes`) are pointer
+  them (`plasma_limit`, `total_size`, `payload_hex`, `bytes`) are pointer
   types, so `omitempty` cannot be confused with a genuinely absent field.
+- A kind-8 `input` carries `chunks_hash`: the SHA3-256 over the SHA3-256 of each 15 360-byte
+  piece of the payload (`source_data_hex`), in order.
+  A runtime that receives a kind-8 input whose `source_data_hex` does not hash to its
+  `chunks_hash` this way applies nothing and produces no receipt (`SPEC.md` §8.2): the bytes are
+  not the input Settlement accepted. No vector carries such an input, since its outcome is a halt
+  and not a receipt.
+- `deployer_call` renders a `WASM_DEPLOYER` call's `op`, `contract_id` and `metadata_hex`; with
+  `module_wasm_hex` as the bytecode (empty when absent) it encodes to the call's payload. It is
+  present iff the payload is the encoding of some `DeployerCall`: it is absent for a `Deposit`'s
+  empty payload and for a payload with bytes after a call.
 - `contract_effects_blob_hex` absent means the run returned no blob or a zero-length blob.
   `CV-DECODE-9`'s module returns a zero-length blob, which renders the same as no blob; its
   status (`RUNTIME_FAULT`, because an empty blob does not decode) and its `gas_used` pin the
@@ -92,6 +117,9 @@ Encoding rules:
 - `withdrawal_caps` is always marshalled: an object from a 64-hex `AssetID` to its 64-hex big-endian
   u256 `MaxBatchWithdrawal`. An asset absent from it has cap 0 (§27.9). The generator always assigns a
   non-nil map, so a vector with no table renders `{}`.
+- `pre_state` may hold custody-balance leaves, `SHA3-256(contract_id ‖ 0x0006 ‖ asset_id)` →
+  32-byte big-endian balance. A call's `witness_keys` include the custody leaves step 4a reads, and
+  its StateDiff holds an entry for each balance step 4a changes.
 - `receipt.abort_code` is always marshalled, including at `0`, so a reader can see the field on
   every receipt.
 
@@ -163,18 +191,18 @@ Vector IDs are stable names; gaps in numbering are intentional.
 | `CV-CAP-1` | two withdrawals in one asset summing exactly to its `MaxBatchWithdrawal` pass step 5a |
 | `CV-CAP-2` | two withdrawals in one asset summing to one above its `MaxBatchWithdrawal`: `RUNTIME_FAULT` at the metered gas, full rollback and the full deposit refunded |
 | `CV-CAP-3` | a non-zero withdrawal in an asset with no AssetConfig (absent from `withdrawal_caps`, cap 0): `RUNTIME_FAULT`, full rollback and the full deposit refunded |
-| `CV-CAP-4` | a zero-amount withdrawal in an asset with no AssetConfig (cap 0) passes step 5a |
+| `CV-RELAY-1` | a zero-amount contract withdrawal is not relayable: `RUNTIME_FAULT` at step 2, so it never reaches step 5a |
 | `CV-CAP-5` | five withdrawals in three assets with different caps (300, 100, 200 in ascending asset order): the outbox lists 100-cap asset 25, 300-cap asset 100, 100-cap asset 75, 200-cap asset 200, 300-cap asset 200, so the first-appearance order is neither ascending nor descending, the first three withdrawals repeat an asset, and each asset totals exactly its own `MaxBatchWithdrawal` (100, 300, 200): step 5a passes and the status is `SUCCESS`; the 300-cap and 100-cap assets differ only in the first ZTS byte (byte 22) and the 100-cap and 200-cap assets only in the last (byte 31), so a total keyed by a truncated asset ID merges two assets and faults |
 | `CV-CAP-6` | three assets with caps 300, 100, 200 in ascending asset order and six withdrawals 25 (200-cap asset), 25 (200-cap asset), 60 (100-cap asset), 50 (300-cap asset), 60 (100-cap asset), 150 (300-cap asset): the 100-cap asset is the middle asset in ascending and in first-appearance order, its two withdrawals are identical (60) and each is within its cap but their total 120 is over it, the last withdrawal is of another asset and another asset has the largest total (200), and the other two assets are within their own caps: `RUNTIME_FAULT` at the metered gas, full rollback and the full deposit refunded |
 | `CV-CAP-7` | a withdrawal over its cap at a `plasma_limit` that leaves nothing for the §10.4 effect charge: `RUNTIME_FAULT` from step 5a, not `OUT_OF_GAS` from step 6 |
-| `CV-CAP-8` | two withdrawals of 2^255 in one asset capped at 2^256 - 1: each is within the cap and the exact total 2^256 is over it, though a u256 sum wraps to 0: `RUNTIME_FAULT` at the metered gas from step 5a; with a state write, an event and a deposit: full rollback and the full deposit refunded |
+| `CV-CAP-8` | two withdrawals of 2^255 in one asset capped at 2^256 - 1: each is within the cap and the exact total 2^256 exceeds every balance and every cap, though a u256 sum wraps to 0: `RUNTIME_FAULT` at the metered gas from step 4a; with a state write, an event and a deposit: full rollback and the full deposit refunded |
 | `CV-CAP-9` | withdrawals of 2^64 + 1 and 2^128 + 1 in one asset capped at 2^129: the exact total is within the cap and step 5a passes |
 | `CV-CAP-10` | withdrawals of 2^128 and 2^128 + 2^64 in one asset capped at 2^128 + 2^64: each is within the cap and the exact total is over it, though the total truncated to 64 or 128 bits is within it: `RUNTIME_FAULT` at the metered gas; with a state write, an event and a deposit: full rollback and the full deposit refunded |
 | `CV-CAP-11` | withdrawals of 2^192 - 1 and 1 in one asset capped at 2^192 - 1, with a state write, an event and a deposit: the exact total 2^192 carries across the 2^64, 2^128 and 2^192 limb boundaries and is over the cap: `RUNTIME_FAULT` at the metered gas, full rollback and the full deposit refunded |
 | `CV-CAP-12` | withdrawals of 600 and 400 in the deposit asset, capped at 1000, with an unclaimed deposit of 1000: the deposit and its refund do not count toward the cap, so step 5a passes and the refund follows the two withdrawals |
 | `CV-ASSETS-3` | 16 distinct-asset withdrawals, every asset capped above its total, fill the per-input asset footprint exactly and pass step 5a |
 | `CV-ASSETS-4` | 16 distinct-asset withdrawals plus a non-zero deposit in one of those assets: the deposit asset is already in the footprint, which stays at 16, and step 5a passes |
-| `CV-ASSETS-5` | 16 capped distinct-asset withdrawals plus a zero-amount withdrawal in a 17th, uncapped asset breach the footprint, since a zero-amount withdrawal still names its asset: `RUNTIME_FAULT` at the metered gas |
+| `CV-ASSETS-5` | 16 distinct-asset withdrawals plus a withdrawal of 1 in a 17th asset, all capped above their totals, breach the footprint: `RUNTIME_FAULT` at the metered gas |
 | `CV-ORDER-1` | a wrong input index and a reserved-key write: step 2 precedes step 3, so `RUNTIME_FAULT`, not `UNAUTHORIZED` |
 | `CV-ORDER-2` | an event attributed to another contract and a reserved-key write: step 2's attribution check precedes step 3, so `RUNTIME_FAULT`, not `UNAUTHORIZED` |
 | `CV-ORDER-3` | a duplicated local key, then a reserved key: the step 3 scan runs in blob order and meets the duplicate first, so `RUNTIME_FAULT`, not `UNAUTHORIZED` |
@@ -200,8 +228,8 @@ Vector IDs are stable names; gaps in numbering are intentional.
 | `CV-DECODE-4` | one trailing byte after `claimed_deposit`: `RUNTIME_FAULT` at the metered gas |
 | `CV-DECODE-5` | a blob that ends after ReturnData, omitting `claimed_deposit`: the field never defaults to 0, so `RUNTIME_FAULT` at the metered gas |
 | `CV-DECODE-6` | a ReturnData length prefix one above the bytes present: the prefix is never repaired, so `RUNTIME_FAULT` at the metered gas |
-| `CV-DECODE-7` | an outbox message of kind 2: only kinds 0 and 1 exist, so `RUNTIME_FAULT` at the metered gas |
-| `CV-DECODE-8` | a zero-amount withdrawal naming a non-canonical AssetID whose only non-zero byte in `[0:22]` is byte 21, the last byte that must be zero: the decoder rejects it, so `RUNTIME_FAULT` at the metered gas |
+| `CV-DECODE-7` | an outbox message of kind 2 followed by an `L2_DELIVERY` body: the bytes read as a burn name a non-canonical AssetID, so `RUNTIME_FAULT` at the metered gas |
+| `CV-DECODE-8` | a withdrawal of 1 naming a non-canonical AssetID whose only non-zero byte in `[0:22]` is byte 21, the last byte that must be zero: the decoder rejects it, so `RUNTIME_FAULT` at the metered gas |
 | `CV-DECODE-9` | `run` returns a zero-length blob: an empty blob does not decode as a ContractEffects, so `RUNTIME_FAULT` at the metered gas |
 | `CV-DECODE-10` | two events with `event_index` 0 and 2: the gap is rejected, so `RUNTIME_FAULT` at the metered gas |
 | `CV-DECODE-11` | two outbox messages with `outbox_index` 0 and 2: the gap is rejected, so `RUNTIME_FAULT` at the metered gas |
@@ -221,7 +249,7 @@ Vector IDs are stable names; gaps in numbering are intentional.
 | `CV-DECODE-12` | a blob whose `executionresult_version` is 0: only version 1 is known, so `RUNTIME_FAULT` at the metered gas |
 | `CV-DECODE-13` | a lone event with `event_index` 1: event indices start at 0, so `RUNTIME_FAULT` at the metered gas |
 | `CV-DECODE-14` | a lone outbox message with `outbox_index` 1: outbox indices start at 0, so `RUNTIME_FAULT` at the metered gas |
-| `CV-DECODE-15` | an outbox message of kind 2 followed by an `L1_WITHDRAWAL` body: only kinds 0 and 1 exist, and kind 2 is never read as a withdrawal, so `RUNTIME_FAULT` at the metered gas |
+| `CV-DECODE-15` | an outbox message of kind 2 followed by an `L1_WITHDRAWAL` body: the bytes read as a burn name a non-canonical AssetID, so `RUNTIME_FAULT` at the metered gas |
 | `CV-DECODE-16` | an Events count prefix of 2 with one event present: the count is never treated as an upper bound, so `RUNTIME_FAULT` at the metered gas |
 | `CV-STATE-1` | deleting a key absent from the pre-state: a well-formed no-op that commits its `EMPTY` entry, leaves the root unchanged and reads no quota leaf |
 | `CV-STATE-2` | an `EMPTY` deletion sentinel followed by stray value bytes: `EMPTY` carries no value bytes, so `RUNTIME_FAULT` at the metered gas |
@@ -233,7 +261,7 @@ Vector IDs are stable names; gaps in numbering are intentional.
 | `EXEC-DEP-8` | the pre-execution initial-memory charge is unaffordable on an input carrying a deposit: `OUT_OF_GAS`, and the full deposit is refunded |
 | `EXEC-DEP-9` | a reserved-key write on an input carrying a deposit: `UNAUTHORIZED`, and the full deposit is refunded |
 | `EXEC-DEP-10` | a blob longer than `MaxResultBlob` on an input carrying a deposit: `RESULT_TOO_LARGE` from step 0, and the full deposit is refunded |
-| `CV-DECODE-17` | a zero-amount withdrawal naming a non-canonical AssetID whose only non-zero byte in `[0:22]` is byte 0, the first byte that must be zero: the decoder rejects it, so `RUNTIME_FAULT` at the metered gas |
+| `CV-DECODE-17` | a withdrawal of 1 naming a non-canonical AssetID whose only non-zero byte in `[0:22]` is byte 0, the first byte that must be zero: the decoder rejects it, so `RUNTIME_FAULT` at the metered gas |
 | `CV-DECODE-18` | three events with `event_index` 0, 2 and 1: the list is a gap-free permutation but not ascending, so the decoder rejects it, so `RUNTIME_FAULT` at the metered gas |
 | `CV-DECODE-19` | three outbox messages with `outbox_index` 0, 2 and 1: the list is a gap-free permutation but not ascending, so the decoder rejects it, so `RUNTIME_FAULT` at the metered gas |
 | `CV-ABORT-1` | `abort(7)` with 40 bytes of revert data: `REVERT`, `abort_code` 7, `return_hash` = `SHA3-256` of the revert data |
@@ -244,9 +272,7 @@ Vector IDs are stable names; gaps in numbering are intentional.
 | `CV-ABORT-6` | abort's data charge is unaffordable though its base is not: `OUT_OF_GAS` |
 | `EXEC-DEP-11` | a payable `CallL2` that aborts with revert data: `REVERT`, and the full deposit refund sits beside the revert data |
 | `EXEC-UNSUP-1` | an unrecognized `input_kind` is refused deterministically as `UNSUPPORTED_OPERATION` |
-| `CV-DEPLOY-1` | single-chunk deployment start: `chunk_count` 1 for a module within `MaxDeployChunkData` |
-| `CV-DEPLOY-2` | the single deploy chunk carrying the whole module at `chunk_index` 0 |
-| `EXEC-DEPLOY-1` | deploy finalize: the three reserved leaves are written and `ReturnData` is `code_hash` then `CodeHash` |
+| `EXEC-DEPLOY-1` | a chunked `DEPLOY` through `WASM_DEPLOYER`: the three reserved leaves are written and `ReturnData` is `code_hash` then `CodeHash` |
 | `EXEC-UPGRADE-1` | an authorized upgrade rewrites both code-hash leaves and returns the old then the new `CodeHash` |
 | `CV-UPGRADE-UNDEPLOYED-1` | an upgrade naming a `contract_id` with no code-hash leaf is `VALIDATION_FAILED`, not `UNAUTHORIZED` |
 | `CV-UPGRADE-UNAUTH-1` | an upgrade of a deployed contract with no upgrade-policy leaf is `UNAUTHORIZED` and its receipt carries the unchanged `CodeHash` |
@@ -259,30 +285,28 @@ Vector IDs are stable names; gaps in numbering are intentional.
 | `EXEC-DEPLOY-2` | an `OWNER_UPGRADEABLE` deploy writes the policy and owner leaves alongside the two code-hash leaves |
 | `EXEC-UPGRADE-2` | an authorized upgrade of an `OWNER_UPGRADEABLE` contract leaves its policy and owner leaves untouched |
 | `EXEC-TRANSFER-1` | an owner's transfer rewrites only the owner leaf |
-| `EXEC-TRANSFER-2` | a renounce (zero `new_owner`) sets the policy to `IMMUTABLE` and deletes the owner leaf |
+| `EXEC-TRANSFER-2` | a renounce (20 zero bytes of new-owner metadata) sets the policy to `IMMUTABLE` and deletes the owner leaf |
 | `CV-UPGRADE-RENOUNCED-1` | an upgrade against a renounced (`IMMUTABLE`, no owner leaf) contract is `UNAUTHORIZED` |
 | `CV-TRANSFER-UNAUTH-1` | a transfer by a non-owner is `UNAUTHORIZED` and its receipt carries the unchanged `CodeHash` |
 | `CV-TRANSFER-UNDEPLOYED-1` | a transfer naming a `contract_id` with no code-hash leaf is `VALIDATION_FAILED` |
-| `CV-DEPLOY-META-1` | a deploy finalize against pending metadata with an unknown version is `VALIDATION_FAILED` |
-| `CV-DEPLOY-META-2` | a deploy finalize against truncated pending metadata is `VALIDATION_FAILED` |
-| `CV-DEPLOY-META-3` | a deploy finalize against pending metadata with trailing bytes is `VALIDATION_FAILED` |
-| `CV-DEPLOY-META-4` | a deploy finalize against pending metadata with an unlisted `upgrade_policy` is `VALIDATION_FAILED` |
-| `CV-DEPLOY-META-5` | a deploy finalize against `IMMUTABLE` pending metadata carrying a non-zero owner is `VALIDATION_FAILED` |
-| `CV-DEPLOY-META-6` | a deploy finalize against `OWNER_UPGRADEABLE` pending metadata carrying a zero owner is `VALIDATION_FAILED` |
+| `CV-DEPLOY-META-1` | a chunked `DEPLOY` whose metadata has an unknown version is `VALIDATION_FAILED` |
+| `CV-DEPLOY-META-2` | a chunked `DEPLOY` whose metadata is truncated is `VALIDATION_FAILED` |
+| `CV-DEPLOY-META-3` | a chunked `DEPLOY` whose metadata has trailing bytes is `VALIDATION_FAILED` |
+| `CV-DEPLOY-META-4` | a chunked `DEPLOY` whose metadata has an unlisted `upgrade_policy` is `VALIDATION_FAILED` |
+| `CV-DEPLOY-META-5` | a chunked `DEPLOY` whose metadata is `IMMUTABLE` with a non-zero owner is `VALIDATION_FAILED` |
+| `CV-DEPLOY-META-6` | a chunked `DEPLOY` whose metadata is `OWNER_UPGRADEABLE` with a zero owner is `VALIDATION_FAILED` |
 | `CV-QUOTA-6` | `BuyStorage` adds `bytes` to `purchased` and leaves `used` unchanged |
 | `CV-QUOTA-7` | `BuyStorage` naming a `contract_id` with no code-hash leaf is `VALIDATION_FAILED` |
 | `CV-QUOTA-8` | `BuyStorage` whose `purchased + bytes` is `2^64` is `VALIDATION_FAILED`, and its receipt carries the unchanged `CodeHash` |
-| `CV-DEPLOY-3` | a deploy finalize of a module longer than `MaxDeployChunkData`: its two chunks assemble in ascending `chunk_index` and the deploy succeeds |
-| `CV-DEPLOY-HASH-1` | a deploy finalize whose staged chunks pass every per-chunk check but assemble to bytes that do not hash to `code_hash` is `VALIDATION_FAILED` and creates no contract |
+| `CV-DEPLOY-HASH-1` | a chunked input to `WASM_DEPLOYER` whose payload does not hash to its `payload_hash` is `VALIDATION_FAILED` with zero `contract_id` and `code_hash`, and creates no contract |
 | `CV-UPGRADE-UNAUTH-2` | an upgrade of an `OWNER_UPGRADEABLE` contract by a caller other than its owner is `UNAUTHORIZED` and its receipt carries the unchanged `CodeHash` |
 | `CV-UPGRADE-ORDER-1` | an upgrade by a non-owner whose new module also fails validation is `UNAUTHORIZED`, not `VALIDATION_FAILED`: authorization precedes the §11.3 pipeline |
 | `CV-UPGRADE-INVALID-1` | an authorized upgrade whose new module fails validation is `VALIDATION_FAILED`, with no code change and the unchanged `CodeHash` in its receipt |
-| `CV-UPGRADE-HASH-1` | an authorized upgrade whose staged chunks assemble to bytes that do not hash to `new_code_hash` is `VALIDATION_FAILED`, with no code change and the unchanged `CodeHash` in its receipt |
-| `CV-UPGRADE-SAMEHASH-1` | an authorized upgrade that re-stages the contract's current module is `VALIDATION_FAILED`: an upgrade must produce a new `CodeHash` |
+| `CV-UPGRADE-SAMEHASH-1` | an authorized upgrade to the contract's current module is `VALIDATION_FAILED`: an upgrade must produce a new `CodeHash` |
 | `CV-UPGRADE-SAMEHASH-2` | an authorized upgrade to a different module that instruments to the contract's current `CodeHash` is `VALIDATION_FAILED`: the comparison is on `CodeHash`, not `code_hash` |
 | `EXEC-FAIL-OUTBOX-1` | a failed input carrying a deposit, proving §14.3's discard |
 | `CV-FRAME-1` | the contract returns the frame's `momentum_hash` as its `ReturnData` and takes its `input_index` from the frame: `SUCCESS`, and `return_hash` commits the momentum hash |
-| `CV-LOCALS-1` | a function declaring `MaxLocalsPerFunction` (8,192) `i64` locals pays `ceil(8192 / locals_per_gas)` once at entry: `SUCCESS` at the metered gas |
+| `CV-LOCALS-1` | a function declaring `MaxLocalsPerFunction` (8,192) `i64` locals pays `gas_per_local × 8192` once at entry: `SUCCESS` at the metered gas |
 | `CV-LOCALS-2` | the same call one gas short of that function's entry segment: `OUT_OF_GAS` before its first instruction runs |
 | `CV-TRAP-DIV-1` | integer division by zero (`i32.div_u`) traps: `RUNTIME_FAULT` at the metered gas |
 | `CV-TRAP-OVF-1` | `i32.div_s` of `-2^31` by `-1` overflows and traps: `RUNTIME_FAULT` at the metered gas |
@@ -293,7 +317,7 @@ Vector IDs are stable names; gaps in numbering are intentional.
 | `CV-NEG-1` | `run` returns `-7`: `REVERT` with `abort_code` 7, empty revert data and a zero `return_hash` |
 | `CV-NEG-2` | `run` returns `-2^63`: `(-r)` truncated to `i32` is 0, so `REVERT` with `abort_code` 0 |
 | `CV-FRAME-2` | the input frame is written after the data segments: a segment over bytes 0 to 265 keeps only its bytes past the 258-byte frame, and memory past the segment is zero |
-| `CV-FRAME-3` | a module declaring 0 initial pages cannot hold the frame: `RUNTIME_FAULT`, `run` is never called, and `gas_used` is the initial-memory charge, 0 |
+| `CV-FRAME-3` | a module declaring 0 initial pages cannot hold the frame: `RUNTIME_FAULT`, `run` is never called, and `gas_used` is the per-input load charge; the module declares no memory, so the initial-memory charge is 0 |
 | `CV-GROW-2` | a module declaring a memory maximum of 1 page: `memory.grow` by 1 returns `-1` and pays no per-page surcharge |
 | `CV-GROW-3` | a module declaring no memory maximum grows from 1 page to exactly `MaxMemory` (64 pages), and one more page returns `-1` |
 | `CV-GROW-4` | a module declaring a memory maximum of 65 pages is capped at `MaxMemory`: it grows to 64 pages, and one more page returns `-1` |
@@ -305,10 +329,34 @@ Vector IDs are stable names; gaps in numbering are intentional.
 | `CV-READ-7` | `storage_read` traps when its key range crosses the end of memory, though the key is absent: `RUNTIME_FAULT` at the metered gas, because the key-range check precedes the absent check |
 | `CV-EVENTS-1` | three distinct events: `SUCCESS`, the result lists them in `event_index` order, and the per-input `event_root` promotes the odd third leaf unchanged |
 | `EXEC-DEP-12` | a `Deposit` of 1000 whose contract claims 0 and emits nothing: `SUCCESS`, and the full refund is the only outbox message, at `outbox_index` 0 |
+| `CV-RELAY-2` | a withdrawal of 1 to a recipient in the embedded-contract address class is not relayable: `RUNTIME_FAULT` at step 2 with the full deposit refunded |
+| `CV-CUSTODY-1` | a `Deposit` of 1000 in an asset the contract already holds 100 of, claiming 600 with no messages and no quota leaf: `SUCCESS`, the custody balance is credited to 700 and is the only `StateDiff` entry, and the refund of 400 is the only outbox message |
+| `CV-CUSTODY-2` | a withdrawal of 400 from a custody balance of 1000: `SUCCESS`, the balance is debited to 600 |
+| `CV-CUSTODY-3` | 500 deposited and claimed on top of a custody balance of 100, then a withdrawal of 600: `SUCCESS`, the balance falls to 0 and its leaf is deleted, with no refund |
+| `CV-CUSTODY-4` | as `CV-CUSTODY-3` but withdrawing 601, one above the balance plus the claim: `RUNTIME_FAULT` at the metered gas, the full 500 refunded, and the custody leaf witnessed |
+| `CV-CUSTODY-5` | only another contract holds a custody balance of the asset (1000) and the executing contract withdraws 1: `RUNTIME_FAULT`, the executing contract's custody leaf is witnessed and the other's is not |
+| `CV-CUSTODY-6` | a claim of 400 with a withdrawal of 400 from an empty custody balance, 1000 deposited: `SUCCESS`, the balance stays 0 so `StateDiff` holds no custody entry, the leaf is still witnessed, and the refund of 600 follows the withdrawal at `outbox_index` 1 |
+| `CV-CUSTODY-9` | custody balances of 10 in two assets and withdrawals of 11 in the lower asset and 1 in the other: `RUNTIME_FAULT`, and both custody leaves are witnessed, because step 4a reads every leaf before it checks any |
+| `CV-CUSTODY-10` | no custody balances, 1000 deposited in the lower asset with 600 claimed and a withdrawal of 1 in the other: `RUNTIME_FAULT` because the claim credits only the deposit asset, both custody leaves are witnessed and the full 1000 is refunded |
+| `CV-CUSTODY-11` | a withdrawal of 101 from a custody balance of 100 at a `plasma_limit` that leaves nothing for the §10.4 effect charge: `RUNTIME_FAULT` from step 4a, not `OUT_OF_GAS` from step 6 |
+| `CV-RELAY-3` | a zero-amount contract burn is not relayable: `RUNTIME_FAULT` at step 2 |
+| `CV-CUSTODY-7` | a burn of 300 from a custody balance of 1000: `SUCCESS`, the burn is kept at its outbox index and the balance is debited to 700 |
+| `CV-CUSTODY-8` | a withdrawal of 600 and a burn of 401 in one asset against a custody balance of 1000 and a cap of 2000: `RUNTIME_FAULT` from step 4a, because the two debits are summed, and the custody leaf is witnessed |
+| `CV-CAP-13` | a withdrawal and a burn in one asset count together toward its `MaxBatchWithdrawal`: 600 and 401 against a cap of 1000 and a custody balance of 2000 is `RUNTIME_FAULT` from step 5a |
+| `CV-STACK-1` | `run`, a frame of 32 slots, calls `f` 32 frames deep, each frame 32,767 slots with 24,573 computed operands live across its call: the live frames sum to exactly `MaxOperandStackValues` (2^20) slots and the call succeeds |
+| `CV-STACK-2` | as `CV-STACK-1` with one more local in `run`: the 32nd frame of `f` would bring the sum to 2^20 + 1 slots, so its entry faults before its entry charge |
+| `CV-ROOTS-2` | an honest blob with 64 bytes of `ReturnData` whose last 16 are zero, which also parses as a 9-field `ExecutionResult`, is decoded under the `ContractEffects` grammar alone: `SUCCESS` |
+| `CV-SEG-LOOP-1` | a loop whose `br_if` back-edge is taken twice charges the loop body's segment three times; with `run`'s one declared local, the executed path costs 26 gas of opcode and entry charges |
+| `CV-SEG-BRTABLE-1` | a `br_table` with two labels and a default, branching to the middle block, costs its base 2 plus 1 for each label and the default, 5; the executed path costs 14 gas of opcode charges |
+| `CV-SEG-ELSE-1` | a true `if` pays the `else` its arm falls into and lands after `end` without paying it; a false `if` lands after `else` and pays its arm's `end`; the executed path costs 10 gas of opcode charges |
+| `CV-SEG-INDIRECT-1` | two `call_indirect`s, 79 each, to a `() -> ()` function declaring 3 `i64` locals each pay that function's entry charge of 6; the executed path costs 178 gas of opcode and entry charges |
+| `CV-WITNESS-2` | `storage_len` of a present A and a `StateDiff` overwriting a present D that the run never reads (only the quota step takes its length), with no net growth: `SUCCESS`; A and D take the length-and-hash witness form 2, the two code-hash keys form 1, and the quota key is not in `witness_keys` |
+| `CV-WITNESS-OOG-2` | a `storage_read` of a present A whose base and witness charges are paid but whose value charge is one gas short: `OUT_OF_GAS`; A was looked up but never read, so `witness_keys` holds A in form 2 beside the two code-hash keys |
+| `CV-CHUNKED-CALL-1` | a kind-8 input to a deployed contract: the contract runs with the assembled bytes, one more than `max_call_payload` allows a `CallL2`, as its frame payload and no deposit: `SUCCESS`, and the contract returns the payload's length, its first 4 bytes and its last 16 bytes |
 | `CV-MEM-MIN-1` | a deploy of a module declaring 65 initial pages, one above `MaxMemory`, is `VALIDATION_FAILED` |
 | `CV-STRUCT-TYPES-1` | a deploy of a module declaring `MaxTypeCount` + 1 (1,025) function types is `VALIDATION_FAILED` |
-| `CV-STRUCT-TYPEPARAMS-1` | a deploy of a module declaring an unused function type with `MaxLocalsPerFunction` + 1 (8,193) parameters is `VALIDATION_FAILED`, though the type section's total stays under `MaxTotalParams` |
-| `CV-STRUCT-PARAMS-1` | a deploy of a module whose function types declare `MaxTotalParams` + 1 (65,537) parameters in total, none above `MaxLocalsPerFunction`, is `VALIDATION_FAILED` |
+| `CV-STRUCT-TYPEPARAMS-1` | a deploy of a module declaring an unused function type with `MaxTypeParams` + 1 (1,001) parameters is `VALIDATION_FAILED`, though the type section's total stays under `MaxTotalParams` |
+| `CV-STRUCT-PARAMS-1` | a deploy of a module whose function types declare `MaxTotalParams` + 1 (65,537) parameters in total, none above `MaxTypeParams`, is `VALIDATION_FAILED` |
 | `CV-STRUCT-FUNCS-1` | a deploy of a module defining `MaxFunctions` + 1 (8,193) functions is `VALIDATION_FAILED` |
 | `CV-STRUCT-TABLE-1` | a deploy of a module whose table declares a minimum of `MaxTableEntries` + 1 (10,001) entries is `VALIDATION_FAILED` |
 | `CV-STRUCT-GLOBALS-1` | a deploy of a module declaring `MaxGlobals` + 1 (1,025) globals is `VALIDATION_FAILED` |
@@ -334,37 +382,58 @@ Vector IDs are stable names; gaps in numbering are intentional.
 | `CV-EXPORT-NOMEMORY-1` | a deploy of a module that declares a memory but exports only `run` is `VALIDATION_FAILED` |
 | `CV-EXPORT-RUNSIG-1` | a deploy of a module whose `run` is `(i32, i32) -> i32` is `VALIDATION_FAILED` |
 | `CV-EXPORT-RUNIMPORT-1` | a deploy of a module whose `run` export names its `env.storage_len` import, which has `run`'s signature, is `VALIDATION_FAILED`: `run` must be a function the module defines |
-| `CV-INSTR-SIZE-1` | a deploy of a module under `MaxCodeSize` whose `run` is `i64.const 0` then 151,000 `return`s: each `return` instruments to 7 bytes, so the instrumented module exceeds `MaxInstrumentedCodeSize` (1 MiB) and the deploy is `VALIDATION_FAILED` |
+| `CV-INSTR-SIZE-1` | a deploy of a module under `MaxCodeSize` whose `run` is `i64.const 0` then 151,000 `return`s: each `return` instruments to 9 bytes, so the instrumented module exceeds `MaxInstrumentedCodeSize` (1 MiB) and the deploy is `VALIDATION_FAILED` |
+| `CV-PRELOAD-OOG-1` | a `plasma_limit` one short of the per-input load charge: `OUT_OF_GAS` at the whole `plasma_limit` before the module loads; the witness set is only the two keys the runtime reads on every call, which the load charge prices |
+| `CV-BLOB-OOG-1` | a `plasma_limit` one short of the result-blob charge for the returned blob: `OUT_OF_GAS`, and the blob is never decoded |
+| `CV-WITNESS-1` | `storage_len` and `storage_read` of A, `storage_read` of an absent B, then a `StateDiff` overwriting A and creating C that the run never read: `SUCCESS`, with one witness charge for each of A, B and C, one for the quota key the net growth makes the runtime read, and two inside the load charge for the code-hash keys: six in all, matching the six keys in `witness_keys` |
+| `CV-WITNESS-OOG-1` | a `storage_len` whose host base charge is affordable but whose witness charge is one gas short: `OUT_OF_GAS`, the state is never read, and `witness_keys` holds only the two keys the runtime reads on every call |
 | `CV-LEB-PADDED-1` | a deploy of a module whose only defect is `run`'s locals vector count 0 encoded in two bytes (`80 00`), within Core 1.0's five-byte limit, is `VALIDATION_FAILED`: every LEB128 integer must use its shortest encoding |
 | `CV-DEPOSIT-UNDEPLOYED-1` | a `Deposit` of 1000 naming a `target_contract` with no code-hash leaf is `VALIDATION_FAILED` at `gas_used` 0 with a zero receipt `code_hash`; the full deposit is refunded as the only outbox message, and the witness set is exactly the target's absent `0x0001` and `0x0002` leaves |
 | `CV-CALL-UNDEPLOYED-1` | a payable `CallL2` with a payload and a deposit of 1000 naming a `target_contract` with no code-hash leaf has the same outcome as a `Deposit`: `VALIDATION_FAILED` at `gas_used` 0, the full deposit refunded, and a witness set of exactly the target's absent `0x0001` and `0x0002` leaves |
+| `CV-DEPLOYER-ROW-1` | a chunked `UPGRADE` whose metadata is 1 byte breaks its op's row: `VALIDATION_FAILED` with zero `contract_id` and `code_hash`, and no state is read although the contract is deployed |
+| `CV-DEPLOYER-PLAIN-1` | an `UPGRADE` sent as a plain `CallL2` by a non-owner with 7 units attached is `VALIDATION_FAILED`, not `UNAUTHORIZED`: `contract_id` is the op's, `code_hash` is zero, no state is read, and all 7 are refunded at `outbox_index` 0 |
+| `CV-DEPLOYER-PLAIN-2` | a `DEPLOY` sent as a plain `CallL2` is `VALIDATION_FAILED` with zero `contract_id` and `code_hash`, reads no state, and creates no contract |
+| `CV-DEPLOYER-TRANSFER-CHUNKED-1` | a `TRANSFER_OWNERSHIP` sent as a chunked input by the owner succeeds as a plain one does: only the owner leaf is rewritten |
+| `CV-DEPLOYER-REFUND-1` | a `TRANSFER_OWNERSHIP` by the owner with 7 units attached succeeds and refunds all 7 at `outbox_index` 0 |
+| `CV-STRUCT-FRAMESLOTS-1` | a deploy of a module with a function of 8,192 declared locals and an operand height of 24,577, a frame of `MaxFrameSlots` + 1 (32,769) slots, is `VALIDATION_FAILED` |
+| `CV-STRUCT-FRAMESLOTS-2` | the same function with an operand height of 24,576, a frame of exactly `MaxFrameSlots` (32,768) slots, deploys |
+| `CV-STRUCT-FRAMESLOTS-3` | as `CV-STRUCT-FRAMESLOTS-1` with every push after an `unreachable`: operands pushed in unreachable code count toward the height, so the frame is 32,769 slots and the deploy is `VALIDATION_FAILED` |
+| `CV-STACK-3` | a deploy of a module with one function per edge rule of the operand height (calls, call_indirect, select, stores, br_if into a block and a loop in reachable and unreachable code, return, br and br_table inside a block, else, pushes and pops after unreachable, and end of a block whose body ended unreachable) succeeds; its CodeHash fixes every function's frame size |
+| `CV-ALIGN-1` | a deploy of a module whose `run` has an `i32.load` with alignment exponent 3, 8 bytes for a 4-byte access, is `VALIDATION_FAILED` |
+| `CV-ALIGN-2` | as `CV-ALIGN-1` with alignment exponent 63 |
+| `CV-ALIGN-3` | as `CV-ALIGN-1` with alignment exponent 64 |
+| `CV-ALIGN-4` | a deploy of a module with each of the 19 integer loads and stores at its largest alignment exponent, `2^a` equal to its access width, succeeds |
+| `CV-STRUCT-TYPEPARAMS-2` | a deploy of a module defining a function whose type has exactly `MaxTypeParams` (1,000) parameters succeeds |
+| `CV-EXPORT-NAME-1` | a deploy of a module that also exports `run` under a name of `MaxExportNameLength` + 1 (257) bytes is `VALIDATION_FAILED` |
+| `CV-EXPORT-NAME-2` | the same module with a name of exactly `MaxExportNameLength` (256) bytes deploys |
+| `CV-MEM-MAX-1` | a deploy of a module declaring a memory maximum of 65,536 pages, above `MaxMemory`, succeeds: the maximum is capped, not rejected |
+| `CV-ALIGN-5` | as `CV-ALIGN-1` with memarg flags `0x42`, followed by an extra `0x00`: the alignment rule reads the flags as a plain `u32` exponent (66), and no flag bit selects a memory, so an engine that clears bit 6 and reads a memory index must still reject it |
+| `CV-DEPLOYER-GRAMMAR-1` | a chunked `DeployerCall` with op 3, which no row defines: `VALIDATION_FAILED` with zero `contract_id` and `code_hash`, and no state is read although the named contract is deployed |
+| `CV-DEPLOYER-GRAMMAR-2` | a chunked `DEPLOY` with a non-zero `contract_id` breaks its op's row: `VALIDATION_FAILED` with zero `contract_id` and `code_hash`, and no state is read |
+| `CV-DEPLOYER-GRAMMAR-3` | a `TRANSFER_OWNERSHIP` by the owner whose new owner is 19 bytes breaks its op's row: `VALIDATION_FAILED` with zero `contract_id` and `code_hash`, and no state is read |
+| `CV-DEPLOYER-GRAMMAR-4` | a `TRANSFER_OWNERSHIP` by the owner that carries bytecode breaks its op's row: `VALIDATION_FAILED` with zero `contract_id` and `code_hash`, and no state is read |
+| `CV-DEPLOYER-GRAMMAR-5` | a chunked payload that is a valid `DEPLOY` followed by one more byte does not decode: `VALIDATION_FAILED` with zero `contract_id` and `code_hash`, and no contract is created; the vector has no `deployer_call` |
+| `CV-DEPLOY-SIZE-1` | a chunked input to `WASM_DEPLOYER` whose payload hashes to its `payload_hash` but whose `total_size` is one more than its length is `VALIDATION_FAILED` with zero `contract_id` and `code_hash`, and creates no contract |
+| `CV-DEPLOY-1` | a chunked `DEPLOY` of exactly `MaxChunkData` = 15 360 bytes, one full piece with no empty piece after it: `chunks_hash` is the hash of that piece's hash, and the deploy succeeds |
+| `CV-DEPLOYER-REFUND-2` | a `TRANSFER_OWNERSHIP` by a non-owner with 7 units attached is `UNAUTHORIZED` and refunds all 7 at `outbox_index` 0 |
+| `CV-DEPLOYER-REFUND-3` | a `TRANSFER_OWNERSHIP` naming an undeployed contract with 7 units attached is `VALIDATION_FAILED` and refunds all 7 at `outbox_index` 0 |
+| `CV-DEPLOYER-REFUND-4` | a `CallL2` to `WASM_DEPLOYER` with 7 units attached whose payload does not decode (op 3) is `VALIDATION_FAILED` with zero `contract_id` and `code_hash`, reads no state, and refunds all 7 at `outbox_index` 0 |
+| `CV-DEPLOYER-REFUND-5` | a `Deposit` of 7 to `WASM_DEPLOYER` has an empty payload, which does not decode: `VALIDATION_FAILED` with zero `contract_id` and `code_hash`, no state read, and all 7 refunded at `outbox_index` 0 |
 
-`CV-DEPLOY-1` and `CV-DEPLOY-2` together are the single-chunk sizing case: the kind-2 record
-declaring `chunk_count == 1` and the kind-3 chunk that carries the whole module.
+Four index slots in the deploy block hold no vector, so `global_input_index` has intentional gaps in
+the deploy block.
 
-A kind-4 or kind-5 vector's pending record is staged by `l1_sender` under `input.code_hash`
-(kind 4) or `input.new_code_hash` (kind 5). Its `total_size` is the length of `module_wasm_hex`,
-its `chunk_count` is `ceil(total_size / MaxDeployChunkData)` and its metadata is
-`pending_metadata_hex`. Chunk `i` is the bytes of `module_wasm_hex` from `i ×
-MaxDeployChunkData` up to the next multiple of `MaxDeployChunkData` or the end. The top-level
-`code_hash` is `SHA3-256(module_wasm_hex)`. Only `CV-DEPLOY-HASH-1` and `CV-UPGRADE-HASH-1`
-stage bytes whose `code_hash` differs from the one their input names.
+A `WASM_DEPLOYER` vector's payload is its call: `source_data_hex` for a kind-8 input,
+`input.payload_hex` for a `CallL2`. The top-level `code_hash` is `SHA3-256(module_wasm_hex)`. Only
+`CV-DEPLOY-HASH-1` carries a payload that does not hash to its `payload_hash`. No vector stages
+chunks: Settlement assembles the payload and the runtime receives it whole.
 
-Two §11.3 assembly checks have no vector, because no input sequence Settlement accepts can fail
-them. A length mismatch cannot arise: §11.2 fixes every chunk's size, so the accepted chunks
-always total `total_size`. A `total_size` or `chunk_count` out of bounds cannot arise: §11.1
-rejects that start at its receive. zeno-executor still checks both
-(`TestApplyDeployFinalizeAssemblyVerification` and `TestApplyDeployFinalizeRecordBounds` in
-`../deploy_test.go`).
-
-`MaxCodeSize` has no rejection vector for the same reason: §11.1 rejects a start whose
-`total_size` exceeds it, so no finalize assembles a larger module. `MaxTotalLocals` has a vector
+`MaxCodeSize` has no rejection vector: Settlement rejects a chunked input whose `total_size` exceeds
+`max_chunked_payload` (256 KiB), and a `DEPLOY`'s payload carries at least 41 bytes of framing, so no
+module above `MaxCodeSize` arrives. `MaxTotalLocals` has a vector
 one above the cap and none at it: a module at the cap drives about 55 MB of allocation per
 engine compile (`../limits.go`), and the generator and the determinism matrix derive every
-deploy vector 13 times, compiling its module twice each time. No vector deploys a module
-declaring a function type with exactly `MaxLocalsPerFunction` parameters successfully: one such
-type costs about an eighth of the 808 MB of compile allocation that `../limits.go` measures for
-eight of them, on each of those 26 compiles. §8.1's fourth-import rule has no vector of its
+deploy vector 13 times, compiling its module twice each time. §8.1's fourth-import rule has no vector of its
 own: a fourth import repeats a name or names a symbol outside the three, which
 `CV-IMPORT-DUP-1` and `CV-IMPORT-NAME-1` pin.
 

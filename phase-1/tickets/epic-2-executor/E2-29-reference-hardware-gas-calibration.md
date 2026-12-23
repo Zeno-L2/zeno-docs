@@ -66,6 +66,17 @@ These come from E2-25 and are not reference numbers. They show where to look fir
 - 69-byte locals module after the E2-25 charge: 1.57 at `plasmaLimit`, 1.60 at `MaxInputGas`.
 - One input at `MaxInputGas` in a plain-call loop: about 40 s.
 
+## Result (2026-11-07)
+
+- **Reference hardware `R1`:** DigitalOcean General Purpose `g-2vcpu-8gb`, `lon1`, dedicated vCPU; Intel Xeon Platinum 8168 @ 2.70 GHz, KVM, 2 vCPU; 7.76 GiB; Ubuntu 24.04.5, kernel 6.8.0-147; go1.23.12 linux/amd64, wazero v1.8.2. zeno-executor `4e9b8f3`, go-zenon `938fca3`. CPU steal 0.01% average over the run. Raw logs: zeno-executor `scripts/bench/results/20261107T131140Z/`; the run is repeatable with `scripts/bench/remote.sh`.
+- **Calibration:** `ns_per_gas = 3.755` (median of the `cost-1/2/5` children of `BenchmarkCalibrateNsPerGas`).
+- **Every measured operation exceeded 2×** (`wasm-vm/wasm-gas-table-v2-draft.md` §3): control transfers 12× to 23×, locals 2.2×, `OD-4` 672×, `OD-5`(c) 278×, `OD-5`(a), (b), (d) unbounded (zero least gas).
+- **Decisions:** price every row; size on medians to 1.8× with two-significant-figure rounding; locals as `gas_per_local × L`; `CodeGas` priced rather than the reload removed; `WitnessKeyGas` per distinct key; `MaxInputGas = 10^8` against a 60 s worst-case batch budget.
+- **Prices (`metering_version = 1`, in place):** `call` 78, `call_indirect` 79, `return` 2; `gas_per_local` 2; `MinCallGas` 5,200; `CodeGas` 150 per 32 B; `InstantiateGas` 9/3/4/1/1 per global/function/data segment/element entry/table entry; `ResultBlobGas` 370 per 32 B; `WitnessKeyGas` 16,000, also for the two runtime-proven keys per call (inside the pre-load charge) and for the quota leaf when read. Predicted medians all ≤ 1.8× on `R1`; four single slowest runs over 2× are outliers recorded in the draft.
+- **Batch bound:** one input at `10^8` ≈ 0.7 s; 64 inputs ≈ 43 s on `R1`.
+- **Confirming run (2026-11-07, `scripts/bench/results/20261107T170904Z/`, new prices in place):** calibration `ns_per_gas = 3.7355`; `cost-10` (a `call_indirect` loop) 6.235 ns/gas, from 42 before pricing; control-transfer loops at `MaxInputGas` 6.60 to 6.71 ns/gas (1.77× to 1.80×); locals loop 2.07 ns/gas; present-key witness 3.3 to 6.3 µs against 100 µs absent — `WitnessKeyGas` kept at one price, sized on the absent key (`wasm-vm/wasm-gas-table-v1.md` §4b).
+- **Docs landed:** SPEC v1.18.0 (§10.1a, §10.2, §10.3, §10.4, §10.6 step 0a, §25, §30), `wasm-gas-table-v1.md` (§3, §4, §4a, §4b, §6, §7, §8, §9, §10), CHANGELOG; `wasm-gas-table-v1.md` §4b records the present-key proof cost and the single-price decision. **Lands in the executor PR (`.pipeline/develop/reference-gas-prices/`):** the new terms and `MaxInputGas` in code; `wasm-gas-table-v1.json` edited in place and copied byte-for-byte into `wasm-vm/`; the regenerated execution artifact and its SHA-256 in every copy `artifacts/README.md` lists. **Carried to Phase 2:** skip the per-call module reload on a compiled-cache hit (`../../../phase-2/improvements/IMP-08-skip-module-reload-on-cache-hit.md`); the gas table is re-derived from proving cycles (`../../../phase-2/SPEC.md` Part D §D.6).
+
 ## Acceptance criteria
 - The hardware record names the instance type and CPU, and every result row names that machine.
 - `wasm-gas-table-v2-draft.md` has no `[TBD]` left, and each row has median, spread, least gas, `ns_per_gas`, ratio and classification.

@@ -60,11 +60,12 @@ The repository ships four programs: `executor` (the supervisor), `worker-wasm`, 
 | Field | Purpose |
 |---|---|
 | `pillarName`, `executorAddress`, `networkName` | Identity; the pillar's executor-set member must name `executorAddress` |
-| `znndEndpoint`, `confirmationDepth` | The L1 node and how far behind its frontier to read |
+| `znndEndpoint`, `allowPlaintextZnndEndpoint`, `confirmationDepth` | The L1 node and how far behind its frontier to read. Without `allowPlaintextZnndEndpoint`, an `http://` endpoint must name a loopback IP address (`127.0.0.0/8` or `::1`); `localhost` is a name, so it does not qualify. The opt-in is refused on `networkName` `mainnet` |
 | `storagePath`, `maxPendingBatches` | The storage root and the sealing limit |
 | `submissionKeySource` | A 32-byte ed25519 seed from a `FILE` or an `ENV` variable |
-| `workers[]` | Per domain: `domainId`, `stfSpecHash`, `binary`, `memoryLimit`, `cpuLimit` |
+| `workerBinaries` | The worker executable per `runtimeKind` ordinal (`"0"` WASM, `"1"` EVM), an absolute path; a domain whose kind has no entry stops in `CONFIG_ERROR` |
+| `workers[]` | Per domain: `domainId`, `stfSpecHash`, `memoryLimit`, `cpuLimit` |
 
-A seed whose address is not `executorAddress` fails boot, and no worker receives the key or its location. The gateway has its own file: `listenAddress`, `allowedOrigins`, simulation limits and a `domains` list. In Phase 2 an executor also runs a prover or buys proofs from a prover network; the zkVM, and so what the prover needs, is still being selected.
+A seed whose address is not `executorAddress` fails boot, and no worker receives the key or its location. The gateway has its own file: `znndEndpoint` and `allowPlaintextZnndEndpoint` under the same rule, `listenAddress`, `allowedOrigins`, simulation limits and a `domains` list. The gateway's node must keep every state-tree version (`StateTreeArchive = true` in its configuration): the gateway proves each accepted batch's inputs against Settlement state at historical heights, and a default node keeps about two days of state. In Phase 2 an executor also runs a prover or buys proofs from a prover network; the zkVM, and so what the prover needs, is still being selected.
 
 `zeno-exec` is the local developer tool. It validates and runs contract modules with the real runtime over in-memory state, with no node, executor or chain; `cargo zeno` in the Rust contract SDK drives it.

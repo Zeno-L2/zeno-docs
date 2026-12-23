@@ -1,0 +1,7 @@
+5cd3f5793d33a3bf7225e3d085be19e40731e512335e0dc2025d4aef206e475e  artifacts/light-client-vectors.json
+2a111bb7570eacb9732396c271aa8d0a1b1280338d46255540ea034f00b09074  artifacts/serialization-conformance-v1.json
+d57aa52a683b2b768de16e6212058af9079125aca54feb2fdf007e9ba8c5568f  artifacts/smt-v1-test-vectors.json
+57db4c13c6475e87a767f8098ebc9be01628e922b064f16caec40e1ca8230f1a  artifacts/smt-v2-test-vectors.json
+76035b9bbb93a37bb248b26d867aee9d4b2634461635b43c1668e5593c93838d  wasm-vm/execution-conformance-v1-README.md
+1735ab3a9000dde91c43fdfeff0f804143bf0d9711a802c48d042b7f5b1ad643  wasm-vm/execution-conformance-v1.json
+1a1cab016d17033fddea289e0e56ba8d382a61f6bf8d65f6b939012b905cbe02  wasm-vm/wasm-gas-table-v1.json

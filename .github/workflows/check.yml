@@ -1,0 +1,22 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: every committed json file parses
+        run: git ls-files -z '*.json' | xargs -0 -n 1 python3 -m json.tool > /dev/null
+      # The cross-repo checks in artifacts/README.md steps 5 and 6 need
+      # sibling checkouts and run by hand.
+      - name: zeno-docs copies match artifacts/SHA256SUMS
+        run: shasum -a 256 -c artifacts/SHA256SUMS

@@ -4,6 +4,40 @@ Revision history for the Phase 1 document set (`SPEC.md`, `ARCHITECTURE.md`, `EX
 
 ---
 
+## EXECUTOR v0.12.4: 2026-12-20
+
+`EXECUTOR.md` follows the executor and gateway as built at zeno-executor f229340, and pins `SPEC.md` v1.18.0.
+
+- Header and §1.3: upstream `SPEC.md` v1.18.0.
+- §1.5: the supervisor refuses to start workers it cannot isolate (uid, cgroup v2 limits, the delegated `pids.max`, an empty network namespace with loopback down) unless `allowUnisolatedWorkers` is set; on `mainnet` both binaries refuse the three opt-ins; both refuse at start-up a node whose chain does not match `networkName`, a check that trusts the chain the node reports.
+- §5.1: the node trust: hashes are recomputed and Settlement values proven against the state root, no producer signature is checked, so the executor trusts its node for which chain is canonical.
+- §14: "nothing consumed" is Settlement's `consumedInputCount` of 0 (`SPEC.md` §5.4), replacing the reference to §32, which no longer holds it.
+- §14: at boot the worker checks its batch records against Settlement's accepted entries before it deletes any, and re-cuts from its oldest record when one differs.
+- §14, §15: a reorg that retracts any consumed momentum halts the domain at any depth; the live loop never rolls back, and only a `-rollback-reorg` entry at boot rolls back once to the fork parent; "What a reorg rollback does not reach" describes that boot rollback and the content-addressed code store.
+- §17: `allowPlaintextZnndEndpoint` beside `znndEndpoint` for the supervisor and the gateway, with the loopback rule; `allowUnisolatedWorkers`; `simulation.allowUnisolated`; the gateway's node keeps every state-tree version (`StateTreeArchive = true`).
+- §17: the supervisor takes the worker executable per `runtimeKind` from `workerBinaries`, and a worker entry names no `binary`.
+- §21.3: `verified` is relative to the gateway's node.
+- §21.8: the gateway refuses simulation it cannot isolate unless `simulation.allowUnisolated` is set.
+
+## SPEC v1.18.0 — 2026-11-07
+
+### Reference-hardware gas calibration (E2-29; §10.1a, §10.2, §10.3, §10.4, §10.6, §25, §30; `wasm-vm/wasm-gas-table-v1.*`)
+
+Every gas price is sized on the reference executor hardware `R1` (DigitalOcean `g-2vcpu-8gb`, dedicated vCPU; `wasm-gas-table-v1.md` §10) so that the median time of each measured operation is at or under 1.8× the time its gas buys. A pre-activation correction: `metering_version` stays `1` and `wasm-gas-table-v1.json` is edited in place (§24).
+
+- New per-input charges before instantiation: `MinCallGas` 5,200; `CodeGas` 150 per 32 bytes of instrumented module; `InstantiateGas` from the module's declared structural counts; `WitnessKeyGas` for the two keys the runtime proves on every call (§10.1a). The runtime records instrumented size and counts at deploy.
+- `WitnessKeyGas` 16,000 once per distinct witnessed key: with the first host read, with the effect charge for written keys, and at the quota step when the quota leaf is read (§10.3, §10.4, §10.6). The charged set equals the executor's proven set on every status other than `OUT_OF_GAS`. `wasm-gas-table-v1.md` §4b records that a present-key proof costs 3.3 to 6.3 µs against about 100 µs absent, and that one price sized on the absent key is kept because the charge is taken before the lookup.
+- `ResultBlobGas` 370 per 32 bytes of returned blob, charged before decoding as §10.6 step 0a.
+- `call` 5 → 78, `call_indirect` 10 → 79; the locals charge becomes `gas_per_local × L`, `gas_per_local = 2` (§10.2).
+- `MaxInputGas` set to `10^8` (§25.1): one input runs for at most about 0.7 s and a worst-case batch for about 43 s on `R1`, inside a 60 s batch budget (§25.2).
+- §30 closes `OD-4` and `OD-5` with the per-operation classification; `wasm-vm/wasm-gas-table-v2-draft.md` §3 holds the measurements.
+- The execution conformance artifact is regenerated once for the new prices; copies and hashes per `artifacts/README.md`.
+- §30's Phase 2 pointer and `README.md` now cite `../phase-2/SPEC.md` §22 (open items), the section that carries them in SPEC v2.0.0.
+
+### Receive height (§4.6)
+
+§4.6 states that for a receive by an embedded contract the receive height is the height of the send's confirming momentum: consensus fixes the receive block's `MomentumAcknowledged` to that momentum (`vm/supervisor.go`, `verifier/account_block.go`). The clause saying the receive height is not that of the momentum containing the send is removed. No behaviour changes; the implementation already reads `context.GetFrontierMomentum()`.
+
 ## SPEC v1.17.10, EXECUTOR v0.12.3 — 2026-10-30
 
 ### Open items carried to Phase 2 (§30, §32)

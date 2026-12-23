@@ -13,4 +13,4 @@ Phase 1 is Zeno as it runs today: one administrator-registered pillar executor r
 | [runbooks/ACTIVATION.md](runbooks/ACTIVATION.md) | The ordered activation procedure for a shared network, with the devnet run record |
 | [tickets/](tickets/README.md) | The delivered implementation tickets: `epic-1-l1-settlement/` (go-zenon, E1-NN) and `epic-2-executor/` (zeno-executor, E2-NN), with the status table |
 
-Conformance material the spec cites lives in [../artifacts/](../artifacts/README.md) (runtime-agnostic) and [../wasm-vm/](../wasm-vm/README.md) (WASM domain). Items left open at the close of Phase 1 are carried in [../phase-2/SPEC.md](../phase-2/SPEC.md) §11.
+Conformance material the spec cites lives in [../artifacts/](../artifacts/README.md) (runtime-agnostic) and [../wasm-vm/](../wasm-vm/README.md) (WASM domain). Items left open at the close of Phase 1 are carried in [../phase-2/SPEC.md](../phase-2/SPEC.md) §22.

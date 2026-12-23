@@ -11,7 +11,7 @@ The end state is a ZK rollup: every batch of execution carries a validity proof,
 | Phase | Network | How a batch is trusted | Status |
 |---|---|---|---|
 | 1 — attested executor | Devnet today; public testnet in preparation. Never mainnet | One administrator-registered pillar executor attests to each batch; Settlement enforces aggregate conservation and a withdrawal delay | Complete. Feedback and improvements only |
-| 2 — validity proofs | Mainnet | Settlement verifies a ZK validity proof for every batch; acceptance is finality | Planning |
+| 2 — validity proofs | Mainnet | Settlement verifies a ZK validity proof for every batch; acceptance is finality | Building. Stage 1 of 5, the groundwork, is released as 0.1.1. Batches are still attested until stage 4 ([status](phase-2/STATUS.md)) |
 
 Phase 1 has no challenge window and no watcher role by design. Both would be removed when validity proofs land, so Phase 1 stays on test networks and Phase 2 is the mainnet release. There is no optimistic phase.
 

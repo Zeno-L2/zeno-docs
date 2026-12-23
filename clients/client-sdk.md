@@ -19,7 +19,7 @@ A helper lives here when only the executor, the gateway or a runtime defines it.
 | `codec.ts` | `ZenoReader`, `ZenoWriter`, `ZenoCodecError`: the canonical codec. The reader rejects trailing bytes, as the Go decoder does |
 | `derive.ts` | `chainId`, `l1Caller`, `contractId`, `smtKey`, `encodeMetadata`, `decodeMetadata`. All hashing is SHA3-256, not Keccak-256 |
 | `decode.ts` | `decodeReceipt`, `decodeExecutionResult`, `decodeOutboxMessage` (both kinds), `decodeBundle`, the deploy and upgrade `ReturnData` decoders, `decodeRevertData` |
-| `input.ts` | `encodeInput`, `inputHash`, `inputRoot`, `merkleRoot` |
+| `input.ts` | `encodeInput`, `inputHash`, `merkleRoot` |
 | `constants.ts` | `InputKind`, `ReceiptStatus` and the codec bounds |
 | `gateway/` | `GatewayClient`, its HTTP and WebSocket transports, typed errors, `verifyProofs` and the `contracts/1` profile helpers |
 | `interface/` | The interface file types, `parseInterface`, the `zeno-selector-v1` encoder, `prepareDeploy` and `prepareCall` |
@@ -30,6 +30,14 @@ A helper lives here when only the executor, the gateway or a runtime defines it.
 **Profiles.** `read()` is the only domain-specific call. `contracts(domainId)` returns a `ContractsProfile` for a domain that implements `contracts/1`, with its feature flags and typed `contract`, `storage`, `contractsByDeployer` and `module` views. Code written against a profile works for every runtime that implements it.
 
 **Verification.** The client checks each proof against the root the response names, then checks that root against the Settlement batch entry read through the Settlement SDK. For a state-backed view it re-derives each path with the runtime's path derivation and rebuilds the result from the proven values. For a module it checks `SHA3-256(bytes) = codeHash`. A failed check throws `GatewayVerificationError`, naming the method and the check. The client never upgrades `verified`.
+
+**Trust in the node.** A proven value is as good as the momentum header the Settlement read used. `nodeSettlementSource(ledger)` and `nodeSendSource(ledger)` build the `settlement` and `sends` options, and their header source defaults to the node's header: each momentum the node names, its hash recomputed, with no finality. A source built with the Settlement SDK's `LightClient` gives finality from the caller's checkpoint. The finality rule and its five limits are in [the Settlement SDK](settlement-sdk.md#how-it-trusts-a-momentum-header).
+
+**Unverified values.** A method that returns `Unverified<T>` puts the gateway's answer under `unverified`: the client decoded each u64 into a `bigint` and checked nothing else, and a value under `unverified` is wholly unverified, whatever the keys beside it say. `chainInfo`, `getHead`, `getReceipt`, `getReceiptProof`, `getStateAt`, `getInputs`, `getEvents`, `getOutbox`, `getReceiptSidecar` and every subscription result return one. The methods that return proven values are `getBatch`, `getProof`, `read` and the `contracts/1` views, `getOutboxProof`, `getBundle` (its SHA3-256 checked against the `daHash` asked for), `verifyReceipt` and `verifyReceiptProof`. `getBatch`, `getProof`, `read` and `getOutboxProof` return the answer under `unverified`, with `check.rootChecked` false, when no Settlement source is configured or Settlement holds no entry for the batch.
+
+**Simulation.** `simulate` is never `verified`. When the gateway answers that it is restarting its simulator under the domain's new `runtimeConfig`, the client sends the request once more, and a second failure is thrown.
+
+**Integers.** Every u64 the gateway sends, in a result or a subscription notification, is a decimal string with no sign, no leading zero and no exponent, and every u64 request parameter is one too. The client decodes each into a `bigint` and refuses a JSON number, a non-canonical string and a value above 2^64 − 1 with `GatewayVerificationError`. It sends a u64 parameter as a decimal string, from a `bigint` or a safe integer. A `u32` stays a number, and so do `limit` and `inputKind`.
 
 **Runtime modules.** Two pieces stay runtime-specific: the interface encoder, keyed by the interface file's `encoding`, and the path derivation, keyed by `runtimeKind`. A new runtime adds one of each and nothing else.
 

@@ -73,7 +73,7 @@ side is still waiting on.
 | E2-26 Conformance coverage | 2 | 1C | Delivered |
 | E2-27 E2E on devnet + activation runbook | 2 | 1C | Delivered |
 | E2-28 Findings and cleanup | 2 | 1C | Delivered |
-| E2-29 Reference-hardware gas calibration | 2 | 1C | Open: waits on reference hardware |
+| E2-29 Reference-hardware gas calibration | 2 | 1C | Delivered (docs 2026-11-07; executor prices, `wasm-gas-table-v1.json` and the regenerated execution artifact land in the executor PR) |
 
 ## Numbering and implementation order
 

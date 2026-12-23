@@ -29,7 +29,7 @@ A rollback step carries its own marker. It is `run` only when a flow or the cons
 
 The devnet commands run from the zeno-devnet checkout. `URL` below is the node's HTTP RPC: `http://127.0.0.1:35997` on the devnet, the testnet node's URL on testnet.
 
-The devnet publishes every port on `127.0.0.1` only (go-zenon `docker-compose.yml:14,63-64,108-109,126`, zeno-devnet `docker-compose.yml:61,96`), so only the Docker host reaches it. `DEVNET_BIND_ADDRESS=0.0.0.0` binds go-zenon's ports to all interfaces instead (go-zenon `docker/devnet/README.md:139-147`). The devnet keys are public, so a port open on a shared network lets any host on it publish to the devnet.
+The devnet publishes every port on `127.0.0.1` only, so only the Docker host reaches it. zeno-devnet's override replaces the ports of go-zenon's services, so `DEVNET_BIND_ADDRESS` and the `DEVNET_*_PORT` variables do not move them (zeno-devnet `docker/go-zenon.override.yml:5-31`), and the gateways publish on `127.0.0.1` too (`docker-compose.yml:73,108,132`). `status` prints a `FAIL ports` line for any container of the project that publishes on another host IP (`scripts/devnet.sh:276-288`). The devnet keys are public, so a port open on a shared network would let any host on it publish to the devnet. The zeno-devnet line numbers in this runbook are at zeno-devnet ffe87b4; every file they cite is the same at 16c2520.
 
 ## A. Release and sporks
 
@@ -77,15 +77,15 @@ The devnet publishes every port on `127.0.0.1` only (go-zenon `docker-compose.ym
 
 ### B.2 Bring the devnet up
 
-- **Call or command**: `scripts/devnet.sh up`. It prints the commit of go-zenon, zeno-executor, zeno-console, znn-typescript-sdk and zeno-client-ts, builds the images, starts the nodes and the explorer, starts the console from the zeno-console repo root, sends B.3 to B.10, starts the executor and the gateway, and runs `status`. Its `preflight` refuses a zeno-console install older than its package files, and `up` restarts a running console whose zeno-console commit or installed packages changed.
+- **Call or command**: `scripts/devnet.sh up` (zeno-devnet `scripts/devnet.sh:311-349`). In pinned mode it first fetches each `sources.txt` commit that `.sources/` does not hold and prints `fetching <path> at <12-character commit>` for each (`:99`). It then prints `sources: <source root>`, one `<repo>: pinned <7-character commit>` line each for go-zenon, zeno-executor, zeno-console and zeno-contract-sdk-rs, and the two package pins of the devnet's lock, `zeno-client: pinned <commit>` and `znn-typescript-sdk: pinned <commit>` (`:319-323`, `:333-334`, `:155-164`). It runs `npm ci` in zeno-devnet when the install is missing, older than `package.json` or the lock, or links the SDK (`:336-338`). With `ZENO_DEVNET_LOCAL=1` it prints six repository lines instead, zeno-client-ts and znn-typescript-sdk included, each with the checkout's branch and commit, and overlays the local client and SDK builds (`:305-309`, `:324-331`). It then builds the images, starts the nodes and the explorer, starts the console from the zeno-console checkout on `http://127.0.0.1:36003`, sends B.3 to B.10, starts the executor and the gateway, and runs `status` (`:340-348`). Its `preflight` reinstalls a zeno-console install older than its package files with `npm ci` in pinned mode, and refuses one with `ZENO_DEVNET_LOCAL=1` (`:177-183`). `up` restarts a running console whose zeno-console commit or installed packages changed (`:196-207`).
 - **Expected**: the command exits 0 after about 20 minutes on a cold machine. Every published port binds to `127.0.0.1`.
-- **Check**: `scripts/devnet.sh status` prints only `ok` lines, `ok configuration` and `ok conservation` included. `docker ps --filter label=com.docker.compose.project=zeno-devnet` shows every published port on `127.0.0.1`.
+- **Check**: `scripts/devnet.sh status` prints only `ok` lines (`scripts/devnet.sh:264-297`, `src/cli.ts:66-122`): `ok container <service>` for each of pillar, pillar2, pillar3, rpc, observer, explorer, executor and gateway, then `ok ports`, `ok console`, `ok node`, `ok configuration`, the `ok conservation:` line and `ok gateway`. `ok ports` means that every host IP the project's containers publish on is `127.0.0.1`. `docker ps --filter label=com.docker.compose.project=zeno-devnet` shows the same.
 - **Rollback or pause**: B.1, then B.2 again.
 - **Devnet**: `run`
 
 ### B.3 Fuse QSR for the administrator
 
-- **Call or command**: `plasma.fuse(admin, 10,000 QSR)` from the administrator (`src/cli.ts:58-62`). No delay.
+- **Call or command**: `plasma.fuse(admin, 10,000 QSR)` from the administrator (`src/configure.ts:49-53`). No delay.
 - **Expected**: the administrator's account has plasma.
 - **Check**: `status` prints `ok configuration`, which reports a missing `fuse:admin` otherwise.
 - **Rollback or pause**: none.
@@ -93,7 +93,7 @@ The devnet publishes every port on `127.0.0.1` only (go-zenon `docker-compose.ym
 
 ### B.4 Fuse QSR for the executor
 
-- **Call or command**: `plasma.fuse(executor, 10,000 QSR)` from the administrator (`src/cli.ts:58-62`). No delay.
+- **Call or command**: `plasma.fuse(executor, 10,000 QSR)` from the administrator (`src/configure.ts:49-53`). No delay.
 - **Expected**: the executor's account has plasma.
 - **Check**: `status` prints `ok configuration`.
 - **Rollback or pause**: none.
@@ -101,7 +101,7 @@ The devnet publishes every port on `127.0.0.1` only (go-zenon `docker-compose.ym
 
 ### B.5 Fuse QSR for the user
 
-- **Call or command**: `plasma.fuse(user, 10,000 QSR)` from the user (`src/cli.ts:58-62`). No delay. Testnet amounts are set in the testnet ticket.
+- **Call or command**: `plasma.fuse(user, 10,000 QSR)` from the user (`src/configure.ts:49-53`). No delay. Testnet amounts are set in the testnet ticket.
 - **Expected**: the user's account has plasma.
 - **Check**: `status` prints `ok configuration`.
 - **Rollback or pause**: none.
@@ -109,7 +109,7 @@ The devnet publishes every port on `127.0.0.1` only (go-zenon `docker-compose.ym
 
 ### B.6 Register domain 1
 
-- **Call or command**: `RegisterDomain` for domain 1 with the fields of `src/cli.ts:67-83`, which are the same on both networks except `stfSpecHash` (section C notes). The first registration has no delay.
+- **Call or command**: `RegisterDomain` for domain 1 with the fields of `src/devnet.ts:79-89` and `:103-113`, sent by `src/configure.ts:55-57`. They are the same on both networks except the `stfSpecHash` placeholder (section C notes). The first registration has no delay.
 - **Expected**: domain 1 is `ACTIVE` with the delays of C.1 and C.2.
 - **Check**: `embedded.settlement.getDomainInfo` as in C.1. On testnet the send comes from the A.2 address, so the read also confirms the administrator gate.
 - **Rollback or pause**: B.11.
@@ -117,15 +117,15 @@ The devnet publishes every port on `127.0.0.1` only (go-zenon `docker-compose.ym
 
 ### B.7 Register the executor
 
-- **Call or command**: `RegisterExecutor("dev1", <executor address>)` from the administrator (`src/cli.ts:90`). It takes effect after `AdministratorDelay`, which is 12 momentums on the devnet build and 17,280 on a non-devnet build.
+- **Call or command**: `RegisterExecutor(<executor address>)` from pillar dev1's block-producing address, devnet account index 0 (`src/configure.ts:59-63`, `src/devnet.ts:119-123`), after the administrator fuses 10,000 QSR for that address (`src/configure.ts:49-53`). Settlement takes an executor registration only from an active pillar's block-producing address and applies it at once, with no time challenge (go-zenon 1622f433 `vm/embedded/implementation/settlement.go:1259-1313`).
 - **Expected**: the executor set lists the executor as `ACTIVE`.
 - **Check**: `status` prints `ok configuration`.
-- **Rollback or pause**: first set `PAUSE_SUBMIT` and `PAUSE_RELAY` for domain 1. Both apply at once (`settlement.go:619-655`, no time challenge) and stop the wrong executor's batches and withdrawals. Then register a replacement executor. A replacement takes effect after `MinAdministratorDelay` (17,280 momentums on a non-devnet build, twice the 8,640 withdrawal delay), so without the pause a wrongly registered or compromised executor's withdrawals finalize and release first. `getPauseState` shows both scopes `true` for domain 1.
+- **Rollback or pause**: first set `PAUSE_SUBMIT` and `PAUSE_RELAY` for domain 1. Both apply at once (go-zenon 1622f433 `vm/embedded/implementation/settlement.go:827-900`, no time challenge) and stop the wrong executor's batches and withdrawals. Then the pillar's block producer registers a replacement executor address, which applies at once. `getPauseState` shows both scopes `true` for domain 1.
 - **Devnet**: `run by B.2`
 
 ### B.8 Approve the DA mode
 
-- **Call or command**: `SetApprovedDAModes(1, [BEST_EFFORT])` from the administrator (`src/cli.ts:91`). It takes effect after `SoftDelay`, which is 6 momentums on the devnet build and 8,640 on a non-devnet build.
+- **Call or command**: `SetApprovedDAModes(1, [BEST_EFFORT])` from the administrator (`src/configure.ts:67-72`). It takes effect after `SoftDelay`, which is 6 momentums on the devnet build and 8,640 on a non-devnet build.
 - **Expected**: domain 1 approves `BEST_EFFORT` only.
 - **Check**: C.6.
 - **Rollback or pause**: C.9.
@@ -133,7 +133,7 @@ The devnet publishes every port on `127.0.0.1` only (go-zenon `docker-compose.ym
 
 ### B.9 Set the ZNN asset limit
 
-- **Call or command**: `SetAssetConfig(1, <ZNN asset id>, MaxBatchWithdrawal)` from the administrator (`src/cli.ts:92`). It takes effect after `SoftDelay`.
+- **Call or command**: `SetAssetConfig(1, <ZNN asset id>, MaxBatchWithdrawal)` from the administrator (`src/configure.ts:73-78`). It takes effect after `SoftDelay`.
 - **Expected**: ZNN is custodyable on domain 1 with the C.3 limit.
 - **Check**: C.3.
 - **Rollback or pause**: C.10.
@@ -141,7 +141,7 @@ The devnet publishes every port on `127.0.0.1` only (go-zenon `docker-compose.ym
 
 ### B.10 Set the byte prices
 
-- **Call or command**: `SetPeripheryConfig(znnPerByteOfBytecode, znnPerByteOfState)` from the administrator (`src/cli.ts:93`). It takes effect after `SoftDelay`.
+- **Call or command**: `SetPeripheryConfig(znnPerByteOfBytecode, znnPerByteOfState, fallbackDelay)` from the administrator, with 1,000, 1,000 and 15 on the devnet (`src/configure.ts:79-84`, `src/devnet.ts:43-47`). It takes effect after `SoftDelay`.
 - **Expected**: both prices are the C.4 and C.5 values.
 - **Check**: C.4 and C.5.
 - **Rollback or pause**: C.9.
@@ -183,8 +183,8 @@ Also recorded here:
 - `MaxBatchMint` (SPEC §25.2, reserved): not set, because ESCROW is the only custody mode and nothing reads it (`:69-73`).
 - `MinAdministratorDelay` / `MinSoftDelay`: 17,280 / 8,640 on a non-devnet build; 12 / 6 on the devnet build (`vm/constants/embedded_devnet.go:14-15`), so a two-step admin call takes about 2 minutes.
 - `FeeEpochMomentums` / `UpdateMinNumMomentums`: 8,640 / 300 on a non-devnet build; 60 / 30 on the devnet build, so `flow:fees` settles an epoch in about 15 minutes.
-- Domain 1 registration fields: `src/cli.ts:67-83`, identical on both networks except `stfSpecHash`. The testnet `stfSpecHash` is the SHA3-256 hash of zeno-docs `phase-1/SPEC.md`, the STF spec document, at the zeno-docs release commit: `git show <release commit>:phase-1/SPEC.md | openssl dgst -sha3-256`. The release computes it with that rule and records the commit and the value in the testnet run record. The devnet registers the placeholder `00…01` (zeno-devnet `src/devnet.ts:21`), which is devnet only and never registered on testnet.
-- Fused QSR: 10,000 QSR each for admin, executor and user on the devnet (`src/devnet.ts:28`); testnet amounts are not run on devnet.
+- Domain 1 registration fields: `src/devnet.ts:79-113`, identical on both networks except `stfSpecHash`. The testnet `stfSpecHash` is the SHA3-256 hash of zeno-docs `phase-1/SPEC.md`, the STF spec document, at the zeno-docs release commit: `git show <release commit>:phase-1/SPEC.md | openssl dgst -sha3-256`. The release computes it with that rule and records the commit and the value in the testnet run record. On the devnet Settlement derives domain 1's `stfSpecHash` from those fields, and the executor and gateway configs name the placeholder `00…01` (zeno-devnet `src/devnet.ts:34-36`), which is devnet only and never used on testnet.
+- Fused QSR: 10,000 QSR each for admin, executor, user and pillar dev1's block producer on the devnet (`src/devnet.ts:57`, `src/configure.ts:49-53`); testnet amounts are not run on devnet.
 
 ### C.1 Withdrawal delay
 
@@ -270,7 +270,7 @@ Also recorded here:
 
 ### D.1 Executor start and catch-up
 
-- **Call or command**: `scripts/devnet.sh:145-155` starts the executor and the gateway and waits for `zeno_getHead` to return `OK`.
+- **Call or command**: `scripts/devnet.sh:246-262` sends the missing configuration, starts the executor and the gateway, and waits up to 5 minutes for `zeno_getHead` to return `OK`.
 - **Expected**: `gateway OK`.
 - **Check**: `scripts/devnet.sh status` prints `ok container executor`, `ok container gateway` and `ok gateway`.
 - **Rollback or pause**: D.3.
@@ -297,12 +297,12 @@ Also recorded here:
 Preparation, done once by the human before E.1:
 
 1. In nom-webwallet `feature/wallet-connect` at the commit in the run record: `npm install`, `npm run build:extension`, load `dist-extension/` unpacked in Chrome. No `.env` is needed, because the console uses the injected provider, not WalletConnect.
-2. Devnet only: in the wallet, import the devnet mnemonic (`src/devnet.ts:33-34`) with any password, add accounts until index 1 and 8 show, and set chain id 69, network id 69, node `ws://localhost:35998`. The devnet mnemonic and every key in zeno-devnet are public. They must never hold testnet funds. On testnet the operator uses the operator's own accounts and the testnet chain id and node.
-3. Devnet only for the values: in the console at `http://localhost:5173`, the same network in the network indicator; gateway `http://127.0.0.1:35999` and domain 1 in Settings; the index 1 address as "Administrator address". On testnet the "Administrator address" is the A.2 address.
+2. Devnet only: in the wallet, import the devnet mnemonic (`src/devnet.ts:115-117`) with any password, add accounts until index 1 and 8 show, and set chain id 69, network id 69, node `ws://localhost:35998`. The devnet mnemonic and every key in zeno-devnet are public. They must never hold testnet funds. On testnet the operator uses the operator's own accounts and the testnet chain id and node.
+3. Devnet only for the values: in the console at `http://127.0.0.1:36003` (zeno-devnet `scripts/devnet.sh:20-25`), the same network in the network indicator; gateway `http://127.0.0.1:35999` and domain 1 in Settings; the index 1 address as "Administrator address". On testnet the "Administrator address" is the A.2 address.
 4. Keep Chrome out of macOS native fullscreen (nom-webwallet `README.md:78`), and expect an unlock prompt after 30 idle minutes.
 5. Keep `vault.wasm`, `vault.interface.json`, `vault-testhook.wasm` and `vault-testhook.interface.json` from `zeno-contract-sdk-rs/examples/vault/artifacts/` to hand.
 
-No scripted flow runs during E.1 to F.8, since the wallet and the flows both send from index 8. After the steps named in the run record the tester runs `scripts/devnet.sh status` and records the `conservation` line. That line asserts counter consistency for domain 1 ZNN and the fee counters only. It is not evidence of Settlement's escrow balance.
+No scripted flow runs during E.1 to F.8, since the wallet and the flows both send from index 8. After the steps named in the run record the tester runs `scripts/devnet.sh status` and records the `conservation` line. That line checks the domain 1 ZNN and fee counters, and checks Settlement's balance of each token against what it owes for custody and unpaid fees, with each token's surplus (zeno-devnet `src/devnet.ts:380-382`, `:429-449`, `src/cli.ts:97-98`).
 
 The `/tx` page shows the stages Published, Received, Executed, Submitted and Finalized (zeno-console `src/components/SendStages.vue:10-17`). This runbook names them by those labels, with the gateway tag in brackets: Executed (`pending`), Submitted (`latest`), Finalized (`finalized`).
 
@@ -476,7 +476,33 @@ The `/tx` page checks each receipt with the zeno-client-ts receipt verifier (zen
 
 ## Devnet run record
 
-The latest pass ran on 2026-10-29, after the Ticket E2-28 fixes. It re-ran B.1, B.2 and E.1 to F.8, and F.9 ran in the zeno-devnet test run named in its row. Every other step run on the devnet keeps its 2026-10-25 result, recorded under "2026-10-25 run".
+The latest pass ran on 2026-12-22 and 2026-12-23, the closing devnet run of Ticket E01-22 on the pushed commits, fetched from GitHub. It re-ran B.1, B.2, B.3 to B.10, D.1 and D.3. E.1 to F.8 keep their 2026-10-29 results, recorded under "2026-10-29 pass". Every other step run on the devnet keeps the result recorded under "2026-10-29 pass" or "2026-10-25 run".
+
+### 2026-12-23 pass
+
+Dates: 2026-12-22 (B.1, B.2) to 2026-12-23 (the last flow)
+
+| Repo | Branch | Commit |
+|---|---|---|
+| go-zenon | feature/settlement | 1622f43 |
+| zeno-executor | main | f229340 (tag `zeno-exec-v0.1.1`) |
+| zeno-console | main | 6c60b6f |
+| znn-typescript-sdk | feature/settlement | 36b1681 |
+| zeno-client-ts | main | 7221729 |
+| zeno-contract-sdk-rs | main | af3ca6a |
+| zeno-devnet | main | ffe87b4 for three of the flows D.3 ran in (attack-submit, custody and attack-pause); 16c2520 for B.1, B.2 and every other step. The two commits hold the same `scripts/`, `src/`, `sources.txt`, `package.json` and lock |
+
+The four `sources.txt` repositories were fetched from GitHub in pinned mode: `up` printed `fetching <path> at <commit>` for each, then `go-zenon: pinned 1622f43`, `zeno-executor: pinned f229340`, `zeno-console: pinned 6c60b6f`, `zeno-contract-sdk-rs: pinned af3ca6a`, `zeno-client: pinned 7221729` and `znn-typescript-sdk: pinned 36b1681`. Every checkout and package pin equalled the pushed head of its repository before and after the flows. The executor binary in the running image shows `vcs.revision=f229340d6544e69a1fd94a090ba32579f9bf1d2f`, `vcs.modified=false`, `-tags=devnet`, go1.27.5 and the go-zenon dependency `v0.0.0-20261210093545-1622f4339e3a`.
+
+| Step | Result | Duration | Findings |
+|---|---|---|---|
+| B.1 | pass: `ZENO_DEVNET_LOCAL=1 scripts/devnet.sh wipe` exited 0, since the kept volumes came from local mode, and left no container or volume of project `zeno-devnet` | not timed | |
+| B.2 | pass: `scripts/devnet.sh up` in pinned mode. The first attempt fetched the four commits and built every image, then failed to create network `znnd-devnet` because Docker's address pools were exhausted. After twelve empty `_default` networks were removed, the second attempt exited 0. Every published port binds `127.0.0.1` (35991, 35997, 35998, 35999, 36000), and `status` printed only `ok` lines | about 20 min over both attempts | |
+| B.3 to B.10 | pass (`ok configuration`) | in B.2 | |
+| D.1 | pass (`gateway OK`; `ok container executor`, `ok container gateway`, `ok gateway`) | in B.2 | |
+| D.3 | pass: executor-replacement (870 s) and crash-recovery (998 s) ended with PASS, in the run of all twenty-one flows and the console's live suite, which all passed | 15 min and 17 min | custody failed twice at zeno-devnet 16c2520 on a read race in the flow and passed after the ffe87b4 flow fix; ffe87b4's changes to burn, fees and round-robin ran in zeno-devnet's offline suite only |
+
+After B.2, `status` printed `ok conservation: domain 1 ZNN and fee counters hold, and Settlement's balance of ZNN, ZDEV and every token it holds covers custody and unpaid fees (zts1znnxxxxxxxxxxxxx9z4ulx surplus 0)`. The console listened only on `127.0.0.1:36003` and answered 200. A CORS preflight from `Origin: http://127.0.0.1:36003` got 204, and one from `Origin: http://localhost:36003` got 403.
 
 ### 2026-10-29 pass
 

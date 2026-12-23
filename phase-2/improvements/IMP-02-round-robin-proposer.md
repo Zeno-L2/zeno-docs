@@ -1,7 +1,8 @@
-# Ticket IMP-03 — Round-robin proposer with an open fallback
+# Ticket IMP-02 — Round-robin proposer with an open fallback
 
 **Status:** Draft · **Repos:** zeno (SPEC), go-zenon (Settlement), zeno-executor
-**Related:** `../SPEC.md` §4.5 S2, Q-10; `../../phase-1/SPEC.md` §6.2, §19, §22
+**Absorbed into:** `../SPEC.md` v2.0.0 §6.2, §16.2, §21.11, which governs wherever this draft differs. Tickets: E01-06, E01-11 (`../tickets/epic-01-groundwork/`).
+**Related:** `../SPEC.md` §6.2, §19.3 (`T`, `T₂`); `../../phase-1/SPEC.md` §6.2, §19, §22
 
 ## Problem
 Phase 1 runs one executor under `proposerPolicy = SINGLE` (SPEC §6.2). Ordinals `1`
@@ -55,14 +56,20 @@ that height as timed-out. That is one flag per member.
   domain.
 
 ### 4. Proofs bind to the submitter
-The proof's public outputs carry the submitter's executor address (`../SPEC.md` §4.4
-item 2). `SubmitBatch` checks it equals the sender.
+The proof's public outputs carry the submitter's executor address (`../SPEC.md` Part D
+§D.3). `SubmitBatch` checks it equals the sender.
 
 Without this, an observer can copy a proof from an unconfirmed account-block, submit
 it from its own address and take the batch's fees.
 
+### 5. Permissionless fallback (S3)
+When `height ≥ backlogSinceHeight + T₂`, `T₂ > T`, any address may submit a batch whose
+proof verifies. The batch's layer-one fees are burned in full, since no pillar earned
+them, and no member is marked timed-out by it. This holds only while proving is open
+to anyone (`../SPEC.md` §16.5); it replaces the escape hatch.
+
 ### Unchanged
-- Fee attribution to the submitting pillar (§22.3, §22.4).
+- Fee attribution to the submitting pillar (§22.3, §22.4) for member-submitted batches.
 - One accepted batch per cursor position; state lineage stays linear (§6.2, §19).
 - `SINGLE` stays for a size-1 set.
 
@@ -76,20 +83,23 @@ it from its own address and take the batch's fees.
 - A set change mid-epoch changes `len(eligible)`, and with it the primary. This is
   deterministic, but a member can lose a turn it was already proving.
 
+## Resolved
+- `ROUND_ROBIN = 3` (`../SPEC.md` §21.11); `1` and `2` stay unassigned.
+- A timed-out mark clears only on a submission by that member. A dead pillar stays out
+  until it submits or is revoked.
+
+## Resolved (2026-11-06)
+- A mid-epoch set change is accepted; `eligible` is not snapshotted. Registration changes are time-challenged and rare.
+
 ## Open questions
-1. Is a mid-epoch set change acceptable, or should `eligible` be snapshotted at the
-   epoch's first batch? A snapshot costs one record per domain per epoch.
-2. Which ordinal does `ROUND_ROBIN` take? Ordinals `1` and `2` are unassigned. If
-   they were ever assigned to an earlier policy, use `3`.
-3. Does a timed-out mark expire on its own, or clear only on a submission? Clearing
-   only on submission is simpler. A dead pillar then stays out until it is revoked.
-4. `T` value (Q-10): set from measured proving latency (R2).
+1. `T` and `T₂` (`../SPEC.md` §19.3): set from measured proving latency (R2). `T` must
+   exceed worst-case proving time or healthy primaries are skipped.
 
 ## SPEC edits
 - `../../phase-1/SPEC.md` §6.2 (the policy), §4.6 (`backlogSinceHeight` in the
   admission helper), §19 (`SubmitBatch` entitlement check), §22.1 (timed-out flag),
   §27 (`proposerPolicy` enum).
-- `../SPEC.md` §4.4 item 2 (submitter address in the public outputs).
+- `../SPEC.md` Part D §D.3 (submitter address in the public outputs).
 - `../../phase-1/EXECUTOR.md` §13 (proposer schedule).
 
 ## Code touch points

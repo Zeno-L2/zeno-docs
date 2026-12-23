@@ -1,6 +1,6 @@
 # R1 — Which zkVM?
 
-**Status:** Findings collected; decision open
+**Status:** Decided 2026-11-05 — SP1 primary, RISC Zero fallback; S3 rests on local CPU proving. Amended 2026-11-07 — Groth16 wrap primary, PLONK backup (see Amendment under Decision record)
 **Spec:** `../../phase-2/SPEC.md` §5 R1 (question, method, data to collect)
 **Answers:** the zkVM choice every other item builds on; Q-5 (who runs provers); the S3 condition (prover on commodity hardware or an open prover network)
 
@@ -253,3 +253,45 @@ Sources for each cell are in the option sections above. "?" means not found or n
 10. **OpenVM and zkWasm final proof size and verify cost.** `minor`. Not found. Matters only if either stays in contention, because a Halo2 verifier in Go would be new code.
 11. **Network pricing.** `minor`. Neither network publishes a standing price. R5 can sample fulfilled requests on each explorer.
 12. **RISC Zero roadmap.** `minor`. The v5.0.0-rc.1 notes are empty and main has seen only maintenance commits since March 2026. Whether R0VM is still actively developed could not be confirmed.
+
+
+## Decision record (2026-11-05)
+
+Answers to the three blocking unknowns, and the choice they produce. `../../phase-2/SPEC.md` Part D §D.1 points here.
+
+### Unknown 1 — Is a token-gated prover network acceptable for S3?
+**No.** S3 rests on local CPU proving: a worst-case batch (`MaxBatchInputs × max_input_gas` for the domain) must prove on the reference hardware below within `T₂`. Succinct's network and Boundless are conveniences an operator may use; neither is the guarantee, and neither token enters the protocol.
+
+### Unknown 2 — What counts as commodity hardware?
+**The lowest tier that passes, found by R2; ceiling 16 cores / 64 GB, no GPU.** Most pillars do not run 16 cores and 64 GB today, and the aim is that pillars upgrade as rewards grow rather than that the floor excludes them now. R2 therefore measures the worst-case batch on at least two tiers — 8 cores / 32 GB and 16 cores / 64 GB, CPU only — and reports proving time per tier. The lowest tier that proves within the target `T₂` is the S3 reference hardware, written into `../../phase-2/SPEC.md` §16.5 and §19.3 with `T₂`. If no CPU tier fits a `T₂` of one epoch, the prove-on-challenge fallback (`SPEC.md` §24) is reconsidered before a GPU requirement is.
+
+### Unknown 3 — Trusted-setup policy
+**Superseded 2026-11-07 by the Amendment below.** Original text: PLONK with a universal setup (Aztec Ignition). No circuit-specific ceremony is trusted. The ~868 B proof fits the ~13.5 KiB commitment budget; the heavier wrap (64 GB) is the reason the hardware ceiling is 64 GB. Groth16 is acceptable later only after a public ceremony with broad participation that Zeno can cite; the vendor-run 18-party setup is not.
+
+### Choice
+**SP1 primary; RISC Zero fallback.** SP1 is chosen for: the existing Go verifier (`gnark-ffi/go`), the SHA3-256 precompile path the SMT and the rest of the STF depend on (Q-3), the PLONK wrap over a green universal setup, published wasmi-in-guest numbers, and the audit record. Its costs are accepted and tracked: a two-week release cadence with five High advisories in six months means Zeno pins one version and upgrades only for advisories, each upgrade being a verifying-key rotation under the administrator delay (R8); the Go verifier needs Go 1.24 and a forked gnark, which R4 evaluates against upstream gnark before it enters go-zenon's consensus path.
+
+The guest stays portable: `zeno-stf/guest` keeps zkVM-specific code behind one adapter, so R2 can re-run on RISC Zero if SP1 fails a measurement or a policy check. RISC Zero's Groth16-only wrap would then force a ceremony decision under Unknown 3.
+
+### What this closes and opens
+- Closes R1; Q-5 (who runs provers): executors prove locally, networks optional.
+- R2 inputs: SP1 v6.x, wasmi 2.x with `indirect_dispatch` and `portable_dispatch`; two hardware tiers; worst-case batch per domain; report cycles per gas unit and proving time per tier. Runs after the Phase 1 gas calibration (E2-29) lands, since the ratio uses the calibrated table.
+- R3 inputs: SP1's patched `sha3` 0.11.0; measure total SHA3 share per batch.
+- R4 inputs: SP1 PLONK wire layout, five public inputs; prototype in `vm/embedded` with gnark; compare `p4u/gnark` against upstream v0.14; decide the Go toolchain question for go-zenon.
+- Open from this decision: the `T₂` target (one epoch is the working assumption), and whether a GPU tier is ever admitted (not before R2 reports).
+
+### Amendment 2026-11-07 — Groth16 primary, PLONK backup
+
+**Decision (2026-11-07):** the final proof is SP1's **Groth16** wrap; the PLONK wrap is the backup, kept reachable in the verifier and the prover so the wrap can change without a code change. This revises Unknown 3.
+
+**Why.** SP1's PLONK wrap needs ≈ 60 GB of RAM in the wrap step (64 GB machines); its Groth16 wrap needs ≈ 14 GB (16 GB machines). The wrap is a fixed-size circuit, so batch size does not move this floor. Halving the executor prover tier widens who can run an executor and who can step in under S3, and shrinks `T₂`. Groth16 also gives a smaller proof (~260 B against ~868 B), a faster `groth16.Verify`, and a verifying key small enough to register in one account-block, which simplifies the key placement R4 proposed.
+
+**What is accepted for development and testnet.** The Groth16 parameters depend on the circuit, so until E05-05 Zeno trusts the phase-2 ceremony Succinct ran for the SP1 wrapper circuit at the pinned version: 18 participants from 8 organisations, no public call, rated red by L2BEAT (Thread 2 above). The assumption is 1-of-18 honest. It is renewed at every SP1 release that changes the wrapper circuit; D.5 makes each such release a spork-gated `verifierId`, so no new ceremony is trusted without a governance action. Polygon, zkSync, RISC Zero deployments and four SP1 chains settle on Groth16 today; those projects' ceremonies are their own, and larger — the comparison supports the construction, not this particular ceremony.
+
+**Mainnet key: a pillar-run ceremony (decided 2026-11-07).** The wrapper circuit is open and gnark has a multi-party setup module, so Zeno runs its own phase-2 ceremony over the same circuit before mainnet, with Zenon pillars as contributors and a public transcript, and embeds that verifying key; executors point the wrap step at Zeno's proving key instead of Succinct's artefacts. The key is then sound if one pillar out of n deletes its randomness, once, and nothing has to stay secret afterwards. That asks less of the same parties than the bridge TSS key does: the bridge needs a threshold of signers to stay honest, and their key shares to stay secret, for as long as the bridge runs. Succinct's key serves development and testnet so the build is not blocked on coordination. Tickets: `../../phase-2/tickets/README.md` E04-07 (tooling spike and rehearsal), E05-05 (the ceremony; blocks the mainnet release). If Succinct's ceremony becomes unacceptable before then, the PLONK backup is the immediate switch.
+
+**Consequences.**
+- Hardware ceiling for the S3 reference tier falls from 16 cores / 64 GB. R2 (2026-11-08) measured 4 vCPU / 16 GB and 8 vCPU / 32 GB: core proofs fit 16 GB with bounded prover settings, the Groth16 wrap needs 32 GB or swap; reference tier 8 vCPU / 32 GB, minimum 16 GB + swap. The PLONK wrap is still to be measured once on a 64 GB tier.
+- R4 re-targets `groth16.Verify`: the wire layout is prefix(4) ‖ `exit_code` ‖ `vk_root` ‖ `proof_nonce` ‖ gnark proof (Thread 3), the same five public inputs. The real-proof check runs on the 16 GB research box, not the 64 GB one.
+- The registry entry records the ceremony transcript hash beside the verifying key (`../../phase-2/SPEC.md` §5.5), so the trusted setup a key rests on is on-chain and auditable.
+

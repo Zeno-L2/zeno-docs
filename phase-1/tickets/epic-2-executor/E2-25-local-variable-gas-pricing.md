@@ -61,5 +61,5 @@ Whichever is chosen must keep the 2× rule: the worst case at the consensus boun
 - The conformance artifact has the new vectors, regenerated once, and a second implementation can reproduce them from the SPEC text alone.
 - No existing vector changes outside the rows that use many locals.
 
-## Known gap
-The `call` base price is re-measured on reference hardware in the closing benchmark ticket. Starting point: a call to a function with no locals ran at 13.0× the time its gas buys on Apple M1 Pro, which is over the 2× rule.
+## Known gap — closed by E2-29
+The `call` base price was re-measured on the reference hardware `R1` (E2-29): 23× over the rule at base 5, raised to 78 (`call_indirect` to 79). The locals charge measured 2.2× at `ceil(L / 2)` and became `gas_per_local × L` with `gas_per_local = 2`.
