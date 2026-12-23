@@ -452,7 +452,7 @@ The `/tx` page checks each receipt with the zeno-client-ts receipt verifier (zen
 
 - **Call or command**: at the zeno-executor commit `up` prints, with go-zenon at the commit its `go.mod` pins in `../../zenon-network/go-zenon`, `{ go version && ./scripts/check-go-zenon.sh && go build ./... && go vet ./... && go test ./... && go test -tags devnet -count=1 -run '^TestDevnetBuild' ./internal/znnd/ ./internal/supervisor/ ./internal/gateway/ ./worker/ && ./scripts/check-go-zenon-test.sh; }`, the CI job's steps (`.github/workflows/ci.yml:49-55`). The §31 suites run in `./internal/codec` (serialization), `./plugins/wasm` (execution) and `./internal/state` (SMT).
 - **Expected**: exit 0.
-- **Check**: the log shows every package `ok`. It is the evidence that the §31 suites pass at that commit.
+- **Check**: the log shows every package `ok`. It is the evidence that the §31 suites pass at that commit. The suites sync to disk thousands of times. On a slow disk a package can reach Go's limit of 10 minutes, which prints `panic: test timed out`, so put `TMPDIR` on a memory disk that only its owner can write to.
 - **Rollback or pause**: none.
 - **Devnet**: `run`
 
@@ -466,7 +466,7 @@ The `/tx` page checks each receipt with the zeno-client-ts receipt verifier (zen
 
 ### G.3 go-zenon tests
 
-- **Call or command**: at the go-zenon commit `up` prints, `go test ./common/trie/... ./vm/embedded/... ./vm/constants/...`.
+- **Call or command**: at the go-zenon commit `up` prints, `go test -timeout 60m ./common/trie/... ./vm/embedded/... ./vm/constants/...`. `vm/embedded/tests` can take longer than Go's limit of 10 minutes, and the node's CI allows it 60 (go-zenon `.github/workflows/test.yml:83-91`).
 - **Expected**: exit 0.
 - **Check**: every package `ok`.
 - **Rollback or pause**: none.
