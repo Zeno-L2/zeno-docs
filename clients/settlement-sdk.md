@@ -4,7 +4,7 @@
 
 The Settlement SDK is the Settlement support in the Zenon TypeScript SDK. It gives a TypeScript client the two go-zenon features Zeno adds to L1: the Merkle state root and the Settlement embedded contract.
 
-**Normative source:** [SPEC](../phase-1/SPEC.md).
+**Normative source:** [SPEC](../phase-2/SPEC.md), with [STATUS](../phase-2/STATUS.md) for what release 0.1.1 implements of it.
 
 ## Why it exists
 
@@ -16,14 +16,14 @@ A helper lives here when go-zenon's Go code implements or enforces it. Anything 
 
 | Part | Where | Content |
 |---|---|---|
-| Constants and enumerations | `src/settlement/constants.ts` | `SETTLEMENT_ADDRESS`, the fixed limits Settlement reads (`MaxCallPayload`, `MaxCodeSize`, `MaxInputGas` and the rest) and the enumerations it accepts (`ExecProfile`, `UpgradePolicy`, `DomainStatus` and the rest) |
-| Settlement ABI | `src/embedded/settlement.ts` | A byte-identical copy of go-zenon's `jsonSettlement` definition, kept in sync by a script and a test |
+| Constants and enumerations | `src/settlement/constants.ts` | The fixed limits Settlement enforces (`MaxChunkData`, `MaxAssetsPerBatch`, `MaxMerkleProofDepth` and the rest), the WASM defaults of two limits set per domain (`MaxCallPayload`, `MaxInputGas`) and the enumerations of its fields (`ExecProfile`, `DomainStatus`, `PauseScope` and the rest). `SETTLEMENT_ADDRESS` is with the other contract addresses, in `src/model/primitives/address.ts` |
+| Settlement ABI | `src/embedded/settlement.ts` | A byte-identical copy of go-zenon's `jsonSettlement` definition; a test pins its method names |
 | Block-template builders | `src/api/embedded/settlement.ts` | One builder per user method (`deposit`, `callL2`, `chunkedInputStart`, `chunkedInputChunk`, `chunkedInputFinalize`, `buyStorage`), per permissionless method (`releaseWithdrawals`, `relayMessage`, `update`, `collectReward`), per administrator method (`registerDomain`, `setDomainConfig`, `pause`, `setPeripheryConfig` and the rest) and for a pillar's `registerExecutor`. A deploy, an upgrade and an ownership transfer are calls to `WASM_DEPLOYER`, and a deploy or an upgrade arrives as a chunked input. `settlementParamsHash` and `settlementChallengeKey` match a proposal to its pending time challenge |
 | Read RPC | `src/api/embedded/settlement.ts` | The `embedded.settlement` namespace with typed models: domains, chunked-input records, batches, pause state, periphery config, executor set, fees, assets, release queue and pending time challenges |
 | Chunked-input planner | `planChunkedInput` | Splits a payload into `ChunkedInputChunk` sends and computes the payload fee, the send count and each send's plasma |
 | State root | `src/state/` | `ledger.getStateRoot`, `ledger.getProof`, the verifier of `smt-v2` proofs ([smt-v2-proof-format.md](../artifacts/smt-v2-proof-format.md)), `verifyProofByPath` and `verifyAbsenceByPath`, and `balanceKey` |
 | Header sources | `src/state/` | `NodeHeaderSource`, which takes headers from the configured node, and `LightClient`, which proves a momentum final from a trusted checkpoint (below) |
-| Storage reader | `SettlementStorage` | Point reads of any Settlement record through `ledger.getProof`, verified by path against the `StateRoot` of the momentum its header source binds and decoded with the ABI's variable definitions. Every result carries `momentumHash` and `verified` |
+| Storage reader | `SettlementStorage` | Point reads of any Settlement record through `ledger.getProof`, verified by path against the `StateRoot` of the momentum its header source binds and decoded with the ABI's variable definitions. The results of `read` and `readBatch` carry `momentumHash` and `verified` |
 | Withdrawal helpers | `outboxId`, `decodeOutboxWithdrawal`, `outboxProofRoot` | The values `relayMessage` takes, and a check of an inclusion proof against a batch's `outboxRoot` before a client spends a send |
 | Asset ids | `assetIdFromZts`, `ztsFromAssetId` | The 32-byte asset id of a ZTS and back |
 
@@ -51,14 +51,14 @@ Each momentum header from version 3 carries `NextScheduleHash`, the hash of the 
 ## What it does not do
 
 - It holds no keys. Every builder returns an unsigned `AccountBlockTemplate`. The caller signs with `zenon.send(block, keyPair)` in Node or `window.zenon.sendAccountBlock(block.toJson())` in a browser.
-- It has no `SubmitBatch` builder. Only the executor sends it, and the executor is Go. The reserved methods have no builders either.
+- It has no `SubmitBatch` builder. Only the executor sends it, and the executor is Go.
 - It mirrors go-zenon and nothing else: no gateway client, no contract interfaces, no L2 wire formats, no receipt or event decoders. It decodes only the kind 1 withdrawal that Settlement registers.
 - It does not run the WASM runtime or replay batches.
-- The storage reader serves point lookups only. Listing deploy records or batches goes through the read RPC.
+- The storage reader serves point lookups only. Listing chunked-input records or batches goes through the read RPC.
 - It carries no network administrator address. That value differs per network, so callers pass it in configuration.
 
 ## Where to read more
 
 In the `znn-typescript-sdk` repository: `docs/state-root.md` for the Merkle state root, state proofs and verification, and `docs/settlement.md` for Settlement contract reads, builders and proof-verified storage.
 
-In these docs: [SPEC](../phase-1/SPEC.md) for Settlement's methods and storage, and [the client SDK](client-sdk.md) for everything built on top of this package.
+In these docs: [SPEC](../phase-2/SPEC.md) for Settlement's methods and storage, and [the client SDK](client-sdk.md) for everything built on top of this package.

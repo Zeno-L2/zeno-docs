@@ -4,7 +4,7 @@
 
 The console is the web app for Zeno. Anyone reads domains, batches, contracts and receipts without a wallet. With the Zenon web wallet connected, a user deploys, upgrades, calls and manages WASM contracts, relays and releases withdrawals, and the network administrator reaches the administrator methods.
 
-**Normative source:** [SPEC](../phase-1/SPEC.md).
+**Normative source:** [SPEC](../phase-2/SPEC.md), with [STATUS](../phase-2/STATUS.md) for what release 0.1.1 implements of it.
 
 ## Why it exists
 
@@ -36,11 +36,11 @@ The console knows the administrator of chain 1 (a mainnet build) and chain 69 (t
 
 **Test before deploy.** The Deploy page runs a module against zeno-executor's local runner, `zeno-exec serve`, on the user's own machine. Nothing is sent or signed. `zeno-exec serve` prints a session token when it starts, and the console sends it on every request.
 
-**Runtime independence.** The console never branches on `runtimeKind`. Contract features are gated on the `contracts/1` profile and its feature flags, and decoding follows the interface file's `encoding`. A new runtime reaches the console as a dependency bump.
+**Runtime independence.** The console never branches on `runtimeKind`. Contract features are gated on the `contracts/1` profile and its feature flags, and decoding follows the interface file's `encoding`. Most calls and reads of a new runtime reach the console as a dependency bump; deploying, upgrading, transferring ownership and the list of deployments use the WASM runtime's `WASM_DEPLOYER`.
 
 ## What it does not do
 
-- It holds no keys and stores no secrets. The wallet adapter loads only when the user clicks Connect. Local storage holds settings, interface files, deploy journals and pending administrator proposals.
+- It holds no keys and stores no secrets. The wallet adapter loads when the user clicks Connect, or at start in a browser that has connected before. Local storage holds settings, interface files, deploy journals and pending administrator proposals.
 - It never signs. Every write goes through `window.zenon`, one send at a time.
 - It never upgrades a value to Verified. The badge comes from the checks the console and the client ran, never from a flag the gateway sends.
 - It does not submit batches or run contracts. The executor relays its own withdrawals; the console's Relay and Release cover a stalled executor.

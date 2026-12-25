@@ -1,8 +1,8 @@
 # Phase 1 — Attested single executor
 
-**Status:** Complete. Runs on devnet today; a public testnet is in preparation. Never mainnet.
+**Status:** Complete. Devnets now run release 0.1.1, which keeps attested batches on the protocol surface of Phase 2 ([../phase-2/STATUS.md](../phase-2/STATUS.md)); a public testnet is in preparation. Never mainnet.
 
-Phase 1 is Zeno as it runs today: one administrator-registered pillar executor runs the WASM domain off-chain and attests to each batch; Settlement records the commitment, enforces aggregate conservation per (domain, asset) and releases withdrawals after a delay. There is no challenge window and no watcher role by design: both would be removed when validity proofs land in [Phase 2](../phase-2/README.md), which is the mainnet release. Phase 1 exists for feedback and improvements on test networks.
+Phase 1 is Zeno with attested batches: one administrator-registered pillar executor runs the WASM domain off-chain and attests to each batch; Settlement records the commitment, enforces aggregate conservation per (domain, asset) and releases withdrawals after a delay. There is no challenge window and no watcher role by design: both would be removed when validity proofs land in [Phase 2](../phase-2/README.md), which is the mainnet release. Phase 1 exists for feedback and improvements on test networks.
 
 | File | What it is |
 |---|---|

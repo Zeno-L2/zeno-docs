@@ -213,7 +213,7 @@ There is no Phase 3. Mainnet starts from a fresh genesis; no Phase 1 state carri
 
 Mainnet activates Settlement with its own spork; the rules are those of the testnet activation.
 
-> *Carried verbatim from phase-1 §5.1.*
+> *Carried from phase-1 §5.1, reconciled.*
 
 **Normative:**
 
@@ -238,7 +238,7 @@ Mainnet activates Settlement with its own spork; the rules are those of the test
 > }
 > ```
 >
-> The contract address is `z1qxemdeddedxsettlementxxxxxxxxxxqtmqrx9` (`types.SettlementContract`), added to `EmbeddedContracts` in `common/types/address.go` (via `parseEmbedded`, alongside `HtlcContract`). The spork id follows the placeholder-hash release flow in `common/types/spork.go` (precedents: `HtlcSpork`, `DynamicPlasmaSpork`, `StateRootSpork`): the symbol `types.OffchainExecutionSpork` carries the placeholder hash `…0004` and is registered in `ImplementedSporksMap`.
+> The contract address is `z1qxemdeddedxsettlementxxxxxxxxxxqtmqrx9` (`types.SettlementContract`), added to `EmbeddedContracts` in `common/types/address.go` (via `parseEmbedded`, alongside `HtlcContract`). The spork id follows the placeholder-hash release flow in `common/types/spork.go` (precedents: `HtlcSpork`, `DynamicPlasmaSpork`, `StateRootSpork`): the symbol `types.OffchainExecutionSpork` carries the placeholder hash `…0005` and is registered in `ImplementedSporksMap`.
 
 This is a **contract-activation spork** (like `HtlcSpork`), **not** a momentum-version bump (like `StateRootSpork`, which advances momentums to version 3 to carry a header `StateRoot`). Commitments anchor through the existing `ChangesHash` path, so the momentum header is unchanged: any value an embedded contract writes via `context.Storage()` is folded into `ChangesHash` (`block.ChangesHash = db.PatchHash(changes)` in `vm/supervisor.go`), committed into the momentum hash (`chain/nom/momentum.go`), signed by the producing pillar, and re-verified by every node. **No momentum or account-block format change; no hard fork beyond the spork.**
 

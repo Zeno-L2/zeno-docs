@@ -8,8 +8,8 @@ Run every command below from the folder that holds the `zeno-executor`, `zeno-cl
 
 | File | Folder | What it is | Status | Used by |
 |---|---|---|---|---|
-| `proof-format.md` | `artifacts/` | Canonical SMT proof format V1 (SPEC §13.4, §13.7) | Normative | Every SMT proof producer and verifier: go-zenon `common/trie`, zeno-executor, the gateway, `znn-typescript-sdk` and `zeno-client-ts` |
-| `smt-implementation-checklist.md` | `artifacts/` | Checklist a new SMT implementation must meet, with `smt-v1-test-vectors.json` | Normative with the vectors | New SMT implementations in Go, Rust or TypeScript |
+| `proof-format.md` | `artifacts/` | Canonical SMT proof format V1 (SPEC §13.4, §13.7) | Phase 1 record | None: every implementation is `smt-v2` |
+| `smt-implementation-checklist.md` | `artifacts/` | Checklist of the V1 tree, with `smt-v1-test-vectors.json` | Phase 1 record | None: every implementation is `smt-v2` |
 | `smt-v2-proof-format.md` | `artifacts/` | The `smt-v2` tree and its proof format (`../phase-2/SPEC.md` §10), for the L1 state root and the L2 executor tree | Normative for Phase 2 | Every SMT proof producer and verifier: go-zenon `common/trie`, zeno-executor, the gateway, `zeno-stf/core`, `znn-typescript-sdk` |
 | `smt-v2-implementation-checklist.md` | `artifacts/` | Checklist an `smt-v2` implementation must meet, with `smt-v2-test-vectors.json` | Normative with the vectors | `smt-v2` implementations in Go, Rust or TypeScript |
 | `wasm-gas-table-v1.md` | `wasm-vm/` | Prose companion of `wasm-gas-table-v1.json` | Normative | Readers of the gas table |
