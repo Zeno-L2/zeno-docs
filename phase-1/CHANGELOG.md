@@ -4,6 +4,29 @@ Revision history for the Phase 1 document set (`SPEC.md`, `ARCHITECTURE.md`, `EX
 
 ---
 
+## EXECUTOR v0.12.5: 2026-12-23
+
+`EXECUTOR.md` still described the build before protocol version 2 in places. These sections now state what zeno-executor f229340 does. No rule of the binary changes.
+
+- Header, §1.3: `SPEC.md` governs a rule `../phase-2/STATUS.md` lists as not built, and `../phase-2/SPEC.md` v2.0.0 every other.
+- §1.4, §19: the `common/trie` vectors are `smt-v2-test-vectors.json`, and which of them the executor's own suite runs.
+- §2: a code-store entry that is missing or fails verification may be rebuilt from another verified entry.
+- §5.1, §5.3, §5.5, §7, §18: the go-zenon and zeno-executor line references are at go-zenon 1622f433 and zeno-executor f229340.
+- §5.1: the assignment carries the input chain value, and a difference halts; the methods the ABI declares; the two storage keys go-zenon does not export.
+- §5.2, §18, §21.4: `Apply` takes input kinds 0, 1, 7 and 8. A deploy, an upgrade and an ownership transfer are calls to `WASM_DEPLOYER`.
+- §5.2, §7: a plugin's `DecodeInput` must not write to any store.
+- §5.4: the commitment has no `inputRoot` and no batch `eventRoot`, and carries `feeTotal`.
+- §5.5: the supervisor sends a batch only in its turn or in an open fallback; another member's accepted batch is followed by a re-cut and is no fault; burns are handed off and relayed with withdrawals; an unconfirmed send may be replaced or rebuilt at its height.
+- §5.7, §9, §13, §20: the round-robin primary and the member fallback replace the single `SINGLE` executor.
+- §6: Settlement resolves only while three sporks are enforced, keeps its own scoped challenges, and its method surface is shipped.
+- §7: `InputContext` carries `InputKind`, `MomentumInputOrdinal`, `UsedPlasma` and `RuntimeConfig`, and `DescribeInput` takes the domain's `runtimeConfig`.
+- §14, §15: which failed local writes restart the worker and which halt it; the code-store and pipeline rows; the snapshot root check in place of a post-apply recomputation the store does not do.
+- §16: `pruned.json`, `recut.json`, the cursor's `inputTrail`, a batch record's `inputFees` and `stateFormat` in `meta.json`.
+- §17: the worker's whole configuration, and `simulation.uid`.
+- §21.2: the gateway checks a batch's records against the inputs Settlement admitted, and what a pending batch is checked for.
+- §21.3, §21.4: what `zeno_getBatch` returns, `zeno_getReceiptProof`, `smt-v2` proofs from `zeno_getProof`, where the `module` view takes its bytes from, and `zeno_simulate` without a `Reader`.
+- §21.8: the two cases as root in which a gateway that cannot isolate its simulators exits 1.
+
 ## EXECUTOR v0.12.4: 2026-12-20
 
 `EXECUTOR.md` follows the executor and gateway as built at zeno-executor f229340, and pins `SPEC.md` v1.18.0.

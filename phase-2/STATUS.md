@@ -25,9 +25,10 @@ A change proposed against this code follows the right-hand column of "Specified,
 | Area | `SPEC.md` |
 |---|---|
 | Domain record, asset classes and user-issued tokens | §6, §12.1 |
-| Chunked inputs and the `WASM_DEPLOYER` target for deploy, upgrade and ownership transfer | §8.2, §C.8 |
+| Chunked inputs and the `WASM_DEPLOYER` target for deploy, upgrade and ownership transfer | §8.2, §21.5, §C.8 |
 | The input hash chain and one `InputRecord` per input | §4.8, §21.15 |
 | The version 2 commitment: three version fields, `feeTotal`, no input root | §13 |
+| The data bundle: three witness forms and the assembled payload of a chunked input | §14 |
 | Round-robin proposer over the pillar executor set, and the member fallback after `T` | §6.2, §16 |
 | `L1_BURN`, and the per-contract custody ledger that bounds withdrawals and burns | §11.4, §12.1a |
 | `runtimeConfig` per domain, applied per input | §9.2, §21.13 |
@@ -53,6 +54,7 @@ The executor, gateway and client behaviour that goes with these is in [../phase-
 | The Rust STF `zeno-stf` and the STF worker | Part B, `EXECUTOR.md` §2, §3 | Epic 02 | A Go domain worker runs the WASM runtime on wazero |
 | The guest, the prover and the prove-then-submit pipeline | Part D, `EXECUTOR.md` §5 to §7 | Epic 03, E04-05 | No prover. The executor submits a batch once it is cut, and relays and releases its withdrawals |
 | `metering_version = 2` | §C.4 | E03-06 | `metering_version = 1` |
+| The pause method is named `SetPause` | §5.3, §17 | no ticket | The method is `Pause(domainId, isGlobal, scope, active)` |
 | An executor set that is provable as complete | `tickets/README.md`, E04-09 | E04-09 | An executor proves only the members it already knows |
 | Pre-mainnet parameters, the administrator's migration, the setup ceremony and mainnet activation | §19.3, §17, Part D §D.1 | Epic 05 | Devnet values, one network administrator address, and no mainnet spork |
 

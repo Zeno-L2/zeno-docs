@@ -3,7 +3,7 @@
 **Document status:** Architecture specification for the Phase 2 executor — working copy for the build. Sections marked **Normative** bind the build; an `[OPEN · ticket]` marker names the spike or ticket that settles a rule.
 **Version:** 2.0.0
 **Upstream:** `SPEC.md` v2.0.0 defines every consensus-visible byte and governs on any conflict.
-**Carries:** `../phase-1/EXECUTOR.md` v0.12.4. Its sections apply unless §13 of this document says otherwise; this document states only what Phase 2 adds or replaces.
+**Carries:** `../phase-1/EXECUTOR.md` v0.12.5. Its sections apply unless §13 of this document says otherwise; this document states only what Phase 2 adds or replaces.
 **Revision history:** `CHANGELOG.md`.
 
 > **Consensus orders. Executors compute and prove. Settlement verifies and anchors.**

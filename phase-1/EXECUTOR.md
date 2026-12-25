@@ -1,8 +1,8 @@
 # Executor Binary — Architecture Specification
 
 **Document status:** Architecture specification — normative for the executor binary, grounded against go-zenon and zeno-executor source.
-**Version:** 0.12.4
-**Upstream:** `SPEC.md` v1.18.0 (the on-chain protocol; governs on any conflict).
+**Version:** 0.12.5
+**Upstream:** the on-chain protocol, which governs on any conflict: `SPEC.md` v1.18.0 for a rule `../phase-2/STATUS.md` lists as not built, and `../phase-2/SPEC.md` v2.0.0 for every other. The released executor runs that surface with attested batches.
 
 > This document specifies the **off-chain executor binary**: one generic runtime that serves any number of execution domains as plugins in the **executor** role (the **relay** role is reserved for externally sourced domains), and the **gateway** that serves its data to clients (§21). It does not redefine any on-chain rule; where it touches the on-chain surface it cites `SPEC.md`. It is written so a developer can build from it, so every external dependency is graded **[EXISTS]** (located in source), or **[PREREQUISITE]** (must be built first).
 
@@ -49,7 +49,7 @@ A deterministic, off-chain execution engine for Project Zenon off-chain executio
 
 | Upstream | Relationship |
 |---|---|
-| `SPEC.md` v1.18.0 | Defines every consensus-visible byte. This binary implements §4 (ordering / input sequence), §6.1 (input source), §6.2 (executor set / proposer), §7–§8 (runtime), §13 (SMT, including the §13.8 storage quota), §14/§27 (serialization), §19 (commitment), §20 (DA), §22 (executor model). **Core spec governs on any conflict.** |
+| `SPEC.md` v1.18.0 | Defines every consensus-visible byte, except where `../phase-2/SPEC.md` governs (header). This binary implements §4 (ordering / input sequence), §6.1 (input source), §6.2 (executor set / proposer), §7–§8 (runtime), §13 (SMT, including the §13.8 storage quota), §14/§27 (serialization), §19 (commitment), §20 (DA), §22 (executor model). **Core spec governs on any conflict.** |
 | `common/trie` | The shared SMT core. The binary uses the **path-native API** (`RootOfLeaves`, `ProveByPath`, `CompactTree`, `VerifyProofByPath`, `VerifyAbsenceByPath`) and **MUST NOT** call the key-hashing L1 verifiers. **[EXISTS]** — see §18. |
 
 ### 1.4 Packaging, code sharing, and plugin linking
@@ -60,13 +60,13 @@ A deterministic, off-chain execution engine for Project Zenon off-chain executio
 - `common/types` — `Address`, `Hash`, `AccountHeader`, and related primitives (with `chain/nom` for `AccountBlock`/`Momentum`);
 - `vm/embedded/definition` (Settlement) — the ABI (`ABISettlement`, `vm/embedded/definition/settlement.go`) to decode inputs and encode `SubmitBatch`/`RelayMessage`, and the exported storage-key builders the read path uses (§5.5);
 - `wallet` and `common/crypto` — the executor key pair and account-block signing (§5.5);
-- `vm/constants` and `dp`: the Settlement protocol limits (the gateway, the supervisor and the WASM reader) and the plasma price the supervisor uses to fuse plasma for a send.
+- `vm/constants` and `dp`: the Settlement protocol limits (the codec, the input pipeline, the supervisor and the gateway) and the plasma price the supervisor uses to fuse plasma for a send.
 
 It imports no `rpc/*` package: its JSON-RPC client is its own thin client over `net/http`, decoding into `chain/nom` types, so the node's server and API packages stay out of the executor build.
 
 It reads momenta and Settlement storage from a `znnd` node over JSON-RPC (§5.1, §5.5); it does not embed or run L1 consensus.
 
-"Import directly" means *use the same compiled package*, not co-locate. This is how the executor meets the shared-library requirement of `SPEC.md` §13.1: L1 momentum roots and L2 executor roots are byte-identical because both sides run identical `common/trie` code. `common/trie` therefore lives in go-zenon, which needs it for the momentum state root, and the executor is a *consumer* of it. A second implementation, such as the Rust SMT in the validity-proof program mainnet requires, is conformant only if it reproduces every vector of `smt-v1-test-vectors.json` (`SPEC.md` §13.1). The shared seam is the path-native API (§5.3); the executor **MUST NOT** import the L1 maintenance adapter (`nodestore.go`/`momentum_fold.go`), whose momentum-specific empty→delete fold and key pre-hashing differ from L2 (`SPEC.md` §13.6). The `common/trie` conformance vectors (`smt-v1-test-vectors.json`, gated by `conformance_test.go`) are the contract that keeps the two layers identical; the executor runs them in its own CI (§19).
+"Import directly" means *use the same compiled package*, not co-locate. This is how the executor meets the shared-library requirement of `SPEC.md` §13.1: L1 momentum roots and L2 executor roots are byte-identical because both sides run identical `common/trie` code. `common/trie` therefore lives in go-zenon, which needs it for the momentum state root, and the executor is a *consumer* of it. A second implementation, such as the Rust SMT in the validity-proof program mainnet requires, is conformant only if it reproduces every vector of `smt-v2-test-vectors.json` (`../phase-2/SPEC.md` §10.1). The shared seam is the path-native API (§5.3); the executor **MUST NOT** import the L1 maintenance adapter (`nodestore.go`/`momentum_fold.go`), whose momentum-specific empty→delete fold and key pre-hashing differ from L2 (`SPEC.md` §13.6). The `common/trie` conformance vectors (`smt-v2-test-vectors.json`, gated by `conformance_test.go`) are the contract that keeps the two layers identical; the executor runs the ones with an expected root in its own CI, and go-zenon's suite runs them all (§19).
 
 **[BINARY] The dependency direction is one-way and load-bearing: `executor → go-zenon`, never the reverse.** go-zenon **MUST NOT** import the executor or any domain plugin. Keeping `common/trie` and the Settlement contract in go-zenon creates no back-dependency — they are L1 components — whereas a back-dependency *is* the real separation violation, and Core review **MUST** reject one.
 
@@ -106,7 +106,7 @@ Every executor runs every domain (`SPEC.md` §6.2). Without isolation, one fault
 
 1. **[BINARY] Generic runtime, plugin domain.** Everything except the STF is written once. A domain contributes a pure STF, input decoding, a genesis state, and (for external sources) a relay source adapter — nothing else (§7).
 2. **[CORE] L1-anchored replay.** L2 state is a pure function of L1-anchored data (canonical inputs + commitments + DA bundles). The binary **MUST NOT** read a live external source to *reconstruct* state; external reads exist only to *propose* (§8, §10).
-3. **[CORE] Purity of the STF.** `Apply(state, input)` is deterministic and side-effect-free with respect to consensus: no clock, no RNG, no network, no ambient environment. Every external fact arrives as a decoded input (`SPEC.md` §7.3, §9). A plugin **MAY** read from and write to a node-local, content-addressed store as a memoization tier, provided all of the following hold: every entry read is verified against a hash taken from state or from the input before use, and a miss or a verification failure is an `error` (halt), never a receipt status; every entry written is a pure deterministic function of state and input; and no entry is ever observable in `Effects`, in a root, or in the witness set. Under these conditions the store changes only *how fast* `Apply` runs, never *what it returns*, so replay from L1-anchored data alone (§10) is unaffected.
+3. **[CORE] Purity of the STF.** `Apply(state, input)` is deterministic and side-effect-free with respect to consensus: no clock, no RNG, no network, no ambient environment. Every external fact arrives as a decoded input (`SPEC.md` §7.3, §9). A plugin **MAY** read from and write to a node-local, content-addressed store as a memoization tier, provided all of the following hold: every entry read is verified against a hash taken from state or from the input before use, and an entry that is missing or fails verification is rebuilt from another verified entry or is an `error` (halt), never a receipt status; every entry written is a pure deterministic function of state and input; and no entry is ever observable in `Effects`, in a root, or in the witness set. Under these conditions the store changes only *how fast* `Apply` runs, never *what it returns*, so replay from L1-anchored data alone (§10) is unaffected.
 4. **[CORE] Uniform commitment envelope.** The committed batch format (`SPEC.md` §19) is identical across domains; the STF differs, the wire format does not. This keeps Settlement runtime-agnostic.
 5. **[BINARY] Fail-closed.** Any internal consistency fault (root mismatch, `DAHash` mismatch, corruption) halts the affected domain's worker rather than submitting (§15); other domains' workers continue (§1.5).
 
@@ -150,64 +150,64 @@ The runtime is a stack of domain-agnostic layers; the domain plugin attaches onl
 ### 5.1 Input pipeline
 **[CORE]** Follows the `znnd` confirmation frontier, reads confirmed momenta (the supervisor reads them from `znnd` and serves them to every worker, §1.5), filters content to the worker's `domainId`, reconstructs the domain's input sequence in the order fixed by L1 (`SPEC.md` §4.4), and maintains the per-domain input-sequence cursor (`SPEC.md` §4.5).
 
-- **[EXISTS]** `LedgerApi.GetDetailedMomentumsByHeight(height, count)` (`rpc/api/ledger.go:456`) returns momentum content `{Momentum, []*AccountBlock}`; `GetMomentumsByHeight` returns headers (with the v3 `StateRoot`).
-- **[EXISTS]** Canonical order is L1-verifiable with no new derivation: `AccountHeader.Bytes() = Address‖Height‖Hash` (`common/types/account_header.go:50`) and momentum content is sorted by `bytes.Compare(a.Bytes(), b.Bytes()) <= 0` (`chain/nom/momentum_content.go:58`) — note the comparator is `<= 0`; account headers are distinct, so the ordering is total — matching `SPEC.md` §4.4.
+- **[EXISTS]** `LedgerApi.GetDetailedMomentumsByHeight(height, count)` (`rpc/api/ledger.go:789`) returns momentum content `{Momentum, []*AccountBlock}`; `GetMomentumsByHeight` returns headers (with the v3 `StateRoot`).
+- **[EXISTS]** Canonical order is L1-verifiable with no new derivation: `AccountHeader.Bytes() = Address‖Height‖Hash` (`common/types/account_header.go:77`) and momentum content is sorted by `bytes.Compare(a.Bytes(), b.Bytes()) <= 0` (`AccountBlockHeaderComparer`, `chain/nom/momentum_content.go:84`) — note the comparator is `<= 0`; account headers are distinct, so the ordering is total — matching `SPEC.md` §4.4.
 - **[EXISTS]** The Settlement contract **address** (`types.SettlementContract`, `common/types/address.go`, via `parseEmbedded` and listed in `EmbeddedContracts`) identifies Settlement-destined account-blocks, and the **ABI** (`ABISettlement`, `vm/embedded/definition/settlement.go`) decodes them.
-- **[CORE]** The pipeline reads Settlement's own assignment rather than re-evaluating acceptance (`SPEC.md` §4.6). For each confirmed momentum the supervisor proves each served domain's received-input count and the `(domainId, ordinal)` entry of every new ordinal — `{globalInputIndex, sourceAccountBlockHash}` — and serves them to the worker. The worker finds each named send in the momentum content it has followed, ABI-decodes it and re-encodes the canonical input (`SPEC.md` §27.5). A named send it cannot find or decode, or one naming another domain, halts the worker. Nothing here is filter state: everything comes from L1 state at the momentum, so resume and reorg rollback stay momentum-granular (§16).
+- **[CORE]** The pipeline reads Settlement's own assignment rather than re-evaluating acceptance (`SPEC.md` §4.6). For each confirmed momentum the supervisor proves each served domain's received-input count and the `(domainId, ordinal)` entry of every new ordinal — `{globalInputIndex, sourceAccountBlockHash, inputChainValueAfter}` — and serves them to the worker. The worker finds each named send in the momentum content it has followed, ABI-decodes it and re-encodes the canonical input (`../phase-2/SPEC.md` §21.5). A named send it cannot find or decode, one naming another domain, or an input chain value that differs from the one the worker computes halts the worker. Nothing here is filter state: everything comes from L1 state at the momentum, so resume and reorg rollback stay momentum-granular (§16).
 - **[BINARY]** Assignment reads, in detail:
   - A momentum whose content holds no `SettlementContract` account-block adds no input; neither side proves anything for it.
   - Otherwise the supervisor proves each domain's received-input count at that momentum, and the entry of each ordinal from the worker's next expected ordinal up to that count. The worker's cursor persists the next expected ordinal per domain and rolls back with it on a reorg; an assignment that does not start there halts.
   - Each entry the supervisor serves also names the height of the momentum holding the send, from the node's account-block lookup. The worker fetches that momentum if it has not followed it and finds the send by hash in its content. The executor recomputes the hash of every momentum and account block it reads and proves every Settlement value against the momentum's state root, but it checks no producer signature: it trusts the node at `znndEndpoint` for which chain is canonical, so an operator runs a node it controls.
   - A momentum below version 3 that holds a Settlement account-block halts: it cannot be proven (`SPEC.md` §5.1 orders the sporks so this never happens).
 - **[BINARY]** Withdrawal caps: step 5a looks up each withdrawn asset's cap at the momentum confirming the input's receive through a lookup bound to that momentum; the worker memoises answers and the supervisor caches them in a fixed-size cache. The batch builder bounds each asset's aggregate by the highest cap step 5a used for it among the batch's inputs (`SPEC.md` §27.9).
-- **[EXISTS]** The ABI declares every `SPEC.md` §5.3 method, each input method with `domainId uint32` first. The ordinal entry names its send (`DomainInputOrdinal.SourceAccountBlockHash`, `vm/embedded/definition/settlement.go:773`), and the key builders the read path uses are exported.
+- **[EXISTS]** The ABI declares every released Settlement method: those of `../phase-2/SPEC.md` §5.3 without `RegisterVerifyingKey`, with `Pause` for `SetPause`, and with `ReleaseWithdrawals`. Each input method has `domainId uint32` first. The ordinal entry names its send (`DomainInputOrdinal.SourceAccountBlockHash`, `vm/embedded/definition/settlement.go:913`), and the key builders the read path uses are exported, except those of the Periphery record and the global received-input counter, which the reader repeats (`internal/settlement/reader.go`).
 
-For `L1_NATIVE`/`L1_RELAYED` domains the input sequence number equals the `globalInputIndex` (`SPEC.md` §4.5); the pipeline hands the plugin the canonical input encoding (`SPEC.md` §27.5) and an `InputContext` to decode.
+For `L1_NATIVE`/`L1_RELAYED` domains the input sequence number equals the `globalInputIndex` (`SPEC.md` §4.5); the pipeline hands the plugin the canonical input encoding (`../phase-2/SPEC.md` §21.5) and an `InputContext` to decode.
 
 **[CORE]** `globalInputIndex` is assigned over the **global** L1 stream *before* domain filtering; filtering does not renumber. A domain's batch is a contiguous slice of **that domain's subsequence**, so consecutive consumed indices may jump (e.g. domain A sees `{5, 7, 9}`, `SPEC.md` §4.6). The pipeline **MUST** track each domain's last-consumed `globalInputIndex` independently and **MUST NOT** require `nextGlobal == previousGlobal + 1`.
 
 ### 5.2 STF driver
 **[CORE]** The execution loop. Feeds decoded inputs to the plugin's `Apply` one at a time, supplies a **witnessing** state accessor, collects the returned effects, computes `preStateRoot`/`postStateRoot`, and slices **each domain's subsequence** into batches that are contiguous **within that subsequence** up to `MaxBatchInputs` — a batch begins at the successor of the domain's own cursor, never at `globalIndex + 1` (`SPEC.md` §4.6, §10, §14).
 
-- **[CORE]** The driver **MUST** decode and apply each input in turn and **MUST NOT** batch-decode a bundle ahead of `Apply`, because a plugin's `DecodeInput` may mutate node-local state that a not-yet-applied earlier input still reads (D30).
+- **[CORE]** The driver **MUST** decode and apply each input in turn and **MUST NOT** batch-decode a bundle ahead of `Apply`. A plugin's `DecodeInput` **MUST NOT** write to any store (§7).
 - **Witnesses are captured here automatically** — the accessor witnesses every read, including absent observations; the driver forms the input's witness set as the union of the paths read through the accessor and the paths written in the returned `Effects.StateDiff` (`SPEC.md` §13.6, §20). Writes do not pass through `StateAccess`, which is read-only.
-- **[EXISTS]** The deterministic WASM runtime — validator, instrumentation, gas table, engine, and three-import host ABI, with an `Apply` for input kinds 0–7 (`plugins/wasm/`).
-- **[EXISTS]** The storage quota (`SPEC.md` §13.8: the reserved `0x0005` leaf, §10.6 step 6a, `STORAGE_QUOTA_EXCEEDED`) and `BuyStorage` (`input_kind = 7`), at `statediff_version = 1` and `receipt_version = 1` (`plugins/wasm/quota.go`).
+- **[EXISTS]** The deterministic WASM runtime — validator, instrumentation, gas table, engine, and three-import host ABI, with an `Apply` for input kinds 0, 1, 7 and 8 (`plugins/wasm/`). A deploy, an upgrade and an ownership transfer are calls to `WASM_DEPLOYER` (`../phase-2/SPEC.md` §C.8).
+- **[EXISTS]** The storage quota (`SPEC.md` §13.8: the reserved `0x0005` leaf, §10.6 step 6a, `STORAGE_QUOTA_EXCEEDED`) and `BuyStorage` (`input_kind = 7`) (`plugins/wasm/quota.go`).
 
 ### 5.3 State store
 **[CORE]** A Sparse Merkle Tree over the path-native trie API (`SPEC.md` §13.1), plus persistence and checkpointing.
 
-- **[EXISTS]** `RootOfLeaves` (`common/trie/pathapi.go:39`), `ProveByPath` (`pathapi.go:49`), `VerifyProofByPath` (`common/trie/proof.go:235`), `VerifyAbsenceByPath` (`proof.go:254`), `LeafHash`/`InternalHash` (`hash.go:47`/`54`). The path-native functions are the primitives; the key-hashing `VerifyProof`/`VerifyAbsence` are thin wrappers over them. `NewCompactTree` and `CompactTree`'s `Insert`/`Delete`/`Root`/`ProveByPath` (`common/trie/compact.go`) are the incremental form. The store keeps one tree across writes, so a root or proof costs `O(log N)` rather than a rebuild.
-- **[CORE]** The binary **MUST** use only the path-native functions and **MUST NOT** call any key-hashing or L1-maintenance entry point: the key-hashing `VerifyProof`/`VerifyAbsence` (`proof.go:270`/`276`, thin wrappers that pre-hash the key via `types.NewHash`), the `NodeTree` write-set methods `Update`, `AccumulateFrom` and `ComputeRoot` (`common/trie/nodestore.go:254`, `:352`, `:445`), or the `stagedApplier` write-set applier (`common/trie/momentum_fold.go:55`, which folds empty→delete). These are L1-momentum-specific and would either double-hash an already-derived path or collapse a present-empty leaf to a deletion — L1-only, `SPEC.md` §13.1, §13.5.1, §13.6.
+- **[EXISTS]** `RootOfLeaves` (`common/trie/pathapi.go:44`), `ProveByPath` (`pathapi.go:54`), `VerifyProofByPath` (`common/trie/proof.go:197`), `VerifyAbsenceByPath` (`proof.go:204`), `LeafHash`/`InternalHash` (`hash.go:48`/`64`). The path-native functions are the primitives; the key-hashing `VerifyProof`/`VerifyAbsence` are thin wrappers over them. `NewCompactTree` and `CompactTree`'s `Insert`/`Delete`/`Root`/`ProveByPath` (`common/trie/compact.go`) are the incremental form. The store keeps one tree across writes, so a root or proof costs `O(log N)` rather than a rebuild.
+- **[CORE]** The binary **MUST** use only the path-native functions and **MUST NOT** call any key-hashing or L1-maintenance entry point: the key-hashing `VerifyProof`/`VerifyAbsence` (`proof.go:210`/`216`, thin wrappers that pre-hash the key via `types.NewHash`), the `NodeTree` write-set methods `Update`, `AccumulateFrom` and `ComputeRoot` (`common/trie/nodestore.go:272`, `:370`, `:461`), or the `stagedApplier` write-set applier (`common/trie/momentum_fold.go:55`, which folds empty→delete). These are L1-momentum-specific and would either double-hash an already-derived path or collapse a present-empty leaf to a deletion — L1-only, `SPEC.md` §13.1, §13.5.1, §13.6.
 - **[BINARY]** The store is a **cache** of deterministically derivable state; a snapshot is the cursor's only durable image, and boot halts when it is missing (§14, §16).
 
 ### 5.4 Commitment & bundle builder
-**[CORE]** Assembles the canonical `ExecutionResult` per input, the per-batch `inputRoot`/`receiptRoot`/`eventRoot`/`outboxRoot`, the `AssetFlowSummary`, and the DA bundle hashed to `DAHash` (`SPEC.md` §14–§20). Format is uniform across domains; the plugin supplies only semantic content (which deposits/withdrawals/events occurred). **[BINARY]** The builder **MUST** verify the `DAHash` round-trip (reconstruct from the persisted bundle, confirm equality) before committing; mismatch → halt.
+**[CORE]** Assembles the canonical `ExecutionResult` per input, the per-batch `receiptRoot` and `outboxRoot`, the `AssetFlowSummary`, the batch's `feeTotal`, and the DA bundle hashed to `DAHash` (`../phase-2/SPEC.md` §13, §14). The commitment has no `inputRoot` and no batch `eventRoot`: an input and an event are proven through the receipt. Format is uniform across domains; the plugin supplies only semantic content (which deposits/withdrawals/events occurred). **[BINARY]** The builder **MUST** verify the `DAHash` round-trip (reconstruct from the persisted bundle, confirm equality) before committing; mismatch → halt.
 
 ### 5.5 Settlement client
 **[CORE]** Runs in the supervisor (§1.5). Builds and sends `SubmitBatch` / `RelayMessage` / `ReleaseWithdrawals` (the withdrawal-release crank, `SPEC.md` §18.2), and reads Settlement state (`SPEC.md` §19).
 
-- **[EXISTS]** Read paths: `LedgerApi.GetProof(height, key)` (`rpc/api/ledger.go:371`) returns `{value, proof, root}` for reading Settlement storage via L1 state proofs; `GetStateRoot(height)` (`:359`) for the recovery anchor (§14). Both need version-3 momenta (`StateRootSpork` active). The state-tree key of Settlement storage key `k` is `0x03 ‖ SettlementContract ‖ 0x04 ‖ k`; the supervisor checks the returned root against the momentum header's `StateRoot` and verifies with `VerifyProofByPath(root, types.NewHash(rawKey), …)`, never `VerifyProof`. Every Settlement storage entity except processed-outbox membership is ABI-packed and decoded with `ABISettlement.UnpackVariable`; processed-outbox membership is the literal byte `0x01` under its key, not an ABI blob.
+- **[EXISTS]** Read paths: `LedgerApi.GetProof(height, key)` (`rpc/api/ledger.go:591`) returns `{value, proof, root}` for reading Settlement storage via L1 state proofs; `GetStateRoot(height)` (`:575`) for the recovery anchor (§14). Both need version-3 momenta (`StateRootSpork` active). The state-tree key of Settlement storage key `k` is `0x03 ‖ SettlementContract ‖ 0x04 ‖ k`; the supervisor checks the returned root against the momentum header's `StateRoot` and verifies with `VerifyProofByPath(root, types.NewHash(rawKey), …)`, never `VerifyProof`. Every Settlement storage entity the binary reads, except processed-outbox membership, is ABI-packed and decoded with `ABISettlement.UnpackVariable`; processed-outbox membership is the literal byte `0x01` under its key, not an ABI blob.
 - **[EXISTS] (pattern)** Account-block construction/signing exists in `wallet/` (keys) and the embedded send pattern. The executor signs with its own executor address, never the pillar's producer key (`SPEC.md` §22.1). Fee settlement (`Update`, `SPEC.md` §22.4) needs nothing from the binary: pillars crank it automatically.
-- **[EXISTS]** `types.OffchainExecutionSpork` (`common/types/spork.go`) gates activation, and the Settlement storage key layout is documented in the key-prefix table of `vm/embedded/definition/settlement.go`, and the same file exports the key builders the read path uses.
+- **[EXISTS]** Three sporks gate activation (§6), and the Settlement storage key layout is documented in the key-prefix table of `vm/embedded/definition/settlement.go`, and the same file exports the key builders the read path uses, with the two exceptions of §5.1.
 - **[BINARY]** Recovery anchor: the last batch of the domain's contiguous finalized prefix (every batch from `0` has `height ≥ finalizeAtHeight`), read at the confirmed frontier; nothing finalized is the genesis anchor.
-- **[BINARY]** Signing: `submissionKeySource` yields a 32-byte ed25519 seed (hex); the supervisor derives the key pair with `wallet`, checks it against `executorAddress`, and zeroes the seed after use. One account chain serves every domain, so sends are serialised; the supervisor reads its account frontier before every send and never reuses an account height.
-- **[BINARY]** Before any send, the supervisor checks that `pillarName` is an active pillar whose executor-set member names `executorAddress`; otherwise it warns and does not submit.
-- **[BINARY]** `SubmitBatch`: submit only when the batch's `batchId` is the domain's `nextBatchId`, its first input is ordinal `consumedInputCount`, and its `preStateRoot` is the previous accepted `postStateRoot`. Acceptance happens at the receive, so the supervisor confirms it by re-reading the batch entry after the receive confirms. A chain batch at that `batchId` that differs from the local record is a consistency fault (§15).
-- **[BINARY]** Withdrawals: the worker hands each committed batch's `kind = 1` messages to the supervisor with `Committed`. After the batch is `FINALIZED`, the supervisor sends one `RelayMessage` per message not yet in `processedOutbox` (skipping messages `SPEC.md` §17.3 rejects), then `ReleaseWithdrawals` for its own domains at most once per momentum while the queue is non-empty.
+- **[BINARY]** Signing: `submissionKeySource` yields a 32-byte ed25519 seed (hex); the supervisor derives the key pair with `wallet`, checks it against `executorAddress`, and zeroes the seed after use. One account chain serves every domain, so sends are serialised; the supervisor reads its account frontier before every send and never reuses an account height, except to replace or rebuild its own unconfirmed send.
+- **[BINARY]** Before any `SubmitBatch`, the supervisor checks that `pillarName` is an active pillar whose executor-set member names `executorAddress`, and that no other pillar's member holds that address; otherwise it reports why and does not submit. It sends a batch only in its turn or in an open fallback (§13), and none while a submit pause covers the domain.
+- **[BINARY]** `SubmitBatch`: submit only when the batch's `batchId` is the domain's `nextBatchId`, its first input is ordinal `consumedInputCount`, and its `preStateRoot` is the previous accepted `postStateRoot`. Acceptance happens at the receive, so the supervisor confirms it by re-reading the batch entry after the receive confirms. A chain batch at that `batchId` that differs from the local record and names this executor's own pillar is a consistency fault (§15). One that names another pillar is followed: the worker rebuilds the accepted batch from the inputs it already executed, checks it against the accepted entry, and re-cuts its own later batches (`../phase-2/EXECUTOR.md` §4).
+- **[BINARY]** Withdrawals and burns: the worker hands each committed batch's `kind = 1` and `kind = 2` messages to the supervisor with `Committed`. After the batch is `FINALIZED`, the supervisor sends one `RelayMessage` per message not yet in `processedOutbox` (skipping messages `SPEC.md` §17.3 rejects), then `ReleaseWithdrawals` for its own domains at most once per momentum while the queue is non-empty. A relayed burn is carried out at once and joins no queue. The messages of a batch another member submitted are that member's to relay, until this executor takes them over after a bound counted from the batch's finality (`../phase-2/EXECUTOR.md` §4).
 - **[BINARY]** Every send is recorded in an append-only submission log under `<storagePath>/supervisor/` and replayed against chain state at boot.
 
 ### 5.6 DA layer
 **[BINARY]** The supervisor publishes no bundles. Bundle availability is the gateway's HTTP serving of bundles and receipt sidecars by `DAHash` (§21.5, `SPEC.md` §20, `DAMode = 0`): best-effort and not consensus-critical.
 
 ### 5.7 Role controller
-**[BINARY]** Reserved. Phase 1 has one role (the executor, §4) and one proposer (`SINGLE`, §13), so the binary has no role controller.
+**[BINARY]** Reserved. The binary has one role (the executor, §4), so it has no role controller. Whether it may submit is decided per batch (§13).
 
 ---
 
 ## 6. Settlement-contract activation (registration pattern)
 
-> *Informative — grounding for the on-chain side the binary talks to.* The Settlement contract is registered exactly as HTLC is: `GetEmbeddedMethod` (`vm/embedded/embedded.go`) builds the active contract map and applies spork-gated diff layers — `applySettlementDiffs` gated by `IsOffchainExecutionSporkEnforced()` (`vm/vm_context/spork.go`), mirroring `applyHtlcDiffs` / `IsHtlcSporkEnforced()`. The spork id follows the `HtlcSpork` placeholder-hash flow (`common/types/spork.go`), and the address follows `HtlcContract` (`common/types/address.go`). Administration gates on the single network administrator address (`types.NetworkAdmin`, `common/types/address.go`) by direct comparison and time-locks changes with the shared `TimeChallenge` helper (`vm/embedded/implementation/common.go`) at the fixed Core delays `MinSoftDelay` / `MinAdministratorDelay`; it uses no `SecurityInfo` and no guardian set. Registration and administration are shipped; what remains **[PREREQUISITE]** is the method surface the binary depends on (§5.5, §18).
+> *Informative — grounding for the on-chain side the binary talks to.* The Settlement contract is registered exactly as HTLC is: `GetEmbeddedMethod` (`vm/embedded/embedded.go`) builds the active contract map and applies spork-gated diff layers — `applySettlementDiffs`, applied only while `OffchainExecutionSpork`, `StateRootSpork` and `EmbeddedRefundSpork` are all enforced (`vm/embedded/embedded.go:359`), mirroring `applyHtlcDiffs` / `IsHtlcSporkEnforced()`. The spork id follows the `HtlcSpork` placeholder-hash flow (`common/types/spork.go`), and the address follows `HtlcContract` (`common/types/address.go`). Administration gates on the single network administrator address (`types.NetworkAdmin`, `common/types/address.go`) by direct comparison and time-locks changes with Settlement's own scoped challenge (`settlementTimeChallenge`, `vm/embedded/implementation/settlement.go`) at the fixed Core delays `MinSoftDelay` / `MinAdministratorDelay` or at a domain's own delay; it uses no `SecurityInfo` and no guardian set. Registration, administration and the method surface the binary depends on (§5.5, §18) are shipped.
 
 ---
 
@@ -219,7 +219,7 @@ The plugin is the only code written to add a domain: a pure function plus decodi
 // The execution contract every domain implements.
 type Domain interface {
     Genesis() StateInit                                            // initial state (empty for WASM; SPV genesis for BTC)
-    DecodeInput(ctx InputContext, payload []byte) (Input, error)   // opaque L1 payload + per-input context → typed, structurally-valid input
+    DecodeInput(ctx InputContext, payload []byte) (Input, error)   // opaque L1 payload + per-input context → typed, structurally-valid input; writes to no store
     Apply(state StateAccess, in Input) (Effects, error)            // pure STF; runtime supplies the witnessing accessor
 }
 
@@ -230,8 +230,12 @@ type InputContext struct {
     MomentumTime     uint64
     MomentumHash     Hash       // hash of the momentum at MomentumHeight; its producer chose its content, so it is not unbiased randomness
     L1Sender         Address    // raw L1 sender of the source account-block
-    SourceData       []byte     // domain-defined source bytes the canonical encoding omits (e.g. deploy chunk bytes)
+    InputKind        InputKind  // the input's input_kind ordinal
+    MomentumInputOrdinal uint32 // 0 for the domain's first input in the momentum, then one more for each later one
+    UsedPlasma       uint64     // the source account-block's UsedPlasma, which Settlement folds into the input chain
+    SourceData       []byte     // domain-defined source bytes the canonical encoding omits (the assembled payload of a chunked input)
     Caps             CapLookup  // this input's withdrawal-cap lookup; a domain that emits no L1 withdrawal never calls it
+    RuntimeConfig    RuntimeConfig // the runtimeConfig the input's record names; it bounds decoding, execution and the result
 }
 
 // Optional: only L1_RELAYED domains implement this (the relay role).
@@ -242,15 +246,15 @@ type Source interface {
 // Optional: the gateway's read adapter for this domain (§21.4). Pure decoding; never executes.
 type Reader interface {
     ChainID() any                                                 // JSON-encodable chain_id
-    DescribeInput(inputData []byte) (any, error)                  // decode a canonical input encoding (SPEC.md §27.5) for display
+    DescribeInput(inputData []byte, cfg RuntimeConfig) (any, error) // decode a canonical input encoding (../phase-2/SPEC.md §21.5) for display
     Profiles() []Profile
     Views() []View                                                // named, typed reads served through zeno_read (§21.4)
 }
 ```
 
-`InputContext` is in-process only and commits nothing. A `Reader` is linked into the gateway, never into a worker, and its methods read only gateway state; a domain without one is still served by every generic gateway method (§21.3). `SourceData` is load-bearing — it is the only channel by which deploy chunk bytes reach a plugin.
+`InputContext` is in-process only and commits nothing. A `Reader` is linked into the gateway, never into a worker, and its methods read only gateway state; a domain without one is still served by every generic gateway method except `zeno_simulate` (§21.3). `SourceData` is load-bearing — it is the only channel by which a chunked input's payload reaches a plugin.
 
-Runtime-supplied types the plugin consumes but does not implement: `StateAccess` (`Read`/`Len`, backed by the SMT, witnessing every access including absences, read-only — writes do not pass through it); `Effects` — the shipped field set: `Status`, `GasUsed`, `ContractID`, `CodeHash`, `AbortCode`, `ClaimedDeposit`, `StateDiff`, `Events`, `OutboxMessages`, `ReturnData` (`domain/domain.go:46-69`). `AbortCode` carries the §7.5 abort code into the receipt's committed `abortCode` (`SPEC.md` §15).
+Runtime-supplied types the plugin consumes but does not implement: `StateAccess` (`Read`/`Len`, backed by the SMT, witnessing every access including absences, read-only — writes do not pass through it); `Effects` — the shipped field set: `Status`, `GasUsed`, `ContractID`, `CodeHash`, `AbortCode`, `ClaimedDeposit`, `StateDiff`, `Events`, `OutboxMessages`, `ReturnData` (`domain/domain.go:49-72`). `AbortCode` carries the §7.5 abort code into the receipt's committed `abortCode` (`SPEC.md` §15).
 
 | Concern | Owner |
 |---|---|
@@ -289,8 +293,8 @@ advance to confirmation frontier (frontier − confirmationDepth)
   → for each input in order: plugin.DecodeInput → plugin.Apply (witnessed) → stage effects → receipt
   → close a batch contiguous over THIS domain's subsequence at MaxBatchInputs (never over raw global indices)
   → build ExecutionResult set, roots, DA bundle (DAHash); verify DAHash round-trip
-  → ── the supervisor, the single executor (§13) ──▶ pre-check on-chain cursor; SubmitBatch
-     ── role:relay ────────────────────────────────▶ (separate path, §12) post source data to L1
+  → ── the supervisor, in its turn or fallback (§13) ─▶ pre-check on-chain cursor; SubmitBatch
+     ── role:relay ─────────────────────────────────▶ (separate path, §12) post source data to L1
   → on finalization: relay outbox messages / withdrawals; send ReleaseWithdrawals to release due withdrawals
   → persist cursors atomically; repeat
 ```
@@ -325,7 +329,7 @@ This section number is unassigned and holds no requirement.
 
 ## 13. Multiple executors and proposer selection
 
-**[CORE]** Phase 1 has one executor, serving every domain, under `proposerPolicy = SINGLE` (`SPEC.md` §6.2): **no proposer schedule is computed**. A multi-executor set and its proposer rule are specified with Phase 2 (`../phase-2/`).
+**[CORE]** One executor set of pillars serves every domain, and each domain has one primary at a time, rotating by fee epoch over the active members that are not timed out (`../phase-2/SPEC.md` §6.2). Before each batch the supervisor reads the members it knows, whether their pillars are active, the fallback delay `T` and the domain's backlog clock, computes the primary with Settlement's own rule, and sends when its pillar is the primary or the member fallback is open. The permissionless fallback after `T₂` is not built: an attested batch is accepted from an active member only. Following another member's accepted batch is in §5.5.
 
 **[BINARY] Single-instance lease (distinct concern).** Independently of the set, the binary **MUST** prevent two copies of the *same* executor identity running concurrently (equivocation), via a single-active-instance lease acquired at boot (file lock or external lease); a non-holder **MUST** exit without entering the execution loop. This is orthogonal to proposer selection: the lease guards one identity; the proposer policy picks among identities.
 
@@ -346,12 +350,12 @@ READY ─ the supervisor submits each committed batch (§5.5) and the worker sta
 any state ─ consistency fault ─▶ HALTED (terminal until operator action)
 ```
 
-- **Recovery anchor:** the most recent `FINALIZED` batch's `postStateRoot` + `lastInputSeq`, read from Settlement storage via `GetProof` against the L1 state root (`GetStateRoot`, §5.5). Fallback (no finalized batch): genesis (empty SMT, with the executor's own cursor at "nothing consumed"). The on-chain representation of "nothing consumed" is Settlement's cursor, `consumedInputCount` equal to 0 (`SPEC.md` §5.4), and **MUST NOT** be assumed to be a signed `-1`. The Settlement storage read path is built: the supervisor reads each entity through `GetProof` with the key builders exported by `vm/embedded/definition/settlement.go` (§5.5).
+- **Recovery anchor:** the most recent `FINALIZED` batch's `postStateRoot` + `lastInputSeq`, read from Settlement storage via `GetProof` against the L1 state root (`GetStateRoot`, §5.5). Fallback (no finalized batch): genesis (empty SMT, with the executor's own cursor at "nothing consumed"). The on-chain representation of "nothing consumed" is Settlement's cursor, `consumedInputCount` equal to 0 (`SPEC.md` §5.4), and **MUST NOT** be assumed to be a signed `-1`. The Settlement storage read path is built: the supervisor reads each entity through `GetProof` with the key builders of `vm/embedded/definition/settlement.go` (§5.1, §5.5).
 - **[BINARY] Batch records at boot.** Once a boot has checked the anchor's root, the worker deletes the record of every batch whose range ends below the anchor's input. Before it deletes any, it reads Settlement's accepted entry for each of those batch ids. When a record has no accepted entry, or an entry with another `DAHash`, the worker deletes none, and it follows and re-cuts Settlement's accepted batches from its oldest record. An entry that differs and names this executor's own pillar is a consistency fault. A failed read deletes nothing and ends the boot as a source outage.
-- **[BINARY]** Transient faults (a failed batch-commit write, OOM, network, a worker crash) **MAY** auto-restart with bounded backoff; in the supervisor/worker binary the supervisor performs the restart (§1.5). Consistency faults (root mismatch, `DAHash` mismatch, corruption) **MUST** stay `HALTED`: the worker exits with its halted status and the supervisor does not restart it. A failed local write outside the batch commit also halts.
-- **[CORE]** Forward replay from the anchor advances by walking the domain's subsequence (the next `globalInputIndex` *belonging to this domain*), never by incrementing the global index by 1 (§5.1).
+- **[BINARY]** Transient faults (a failed batch-commit write, OOM, network, a worker crash) **MAY** auto-restart with bounded backoff; in the supervisor/worker binary the supervisor performs the restart (§1.5). Consistency faults (root mismatch, `DAHash` mismatch, corruption) **MUST** stay `HALTED`: the worker exits with its halted status and the supervisor does not restart it. A failed write of a bundle or a receipt sidecar is handled as a failed batch commit. A failed code-store write halts, and so does a failed write of a recovery file at boot, except raising `pruned.json`, which only keeps the records (§16).
+- **[CORE]** Forward replay advances by walking the domain's subsequence (the next `globalInputIndex` *belonging to this domain*), never by incrementing the global index by 1 (§5.1).
 - **`AWAIT_DA` (new state).** If post-anchor replay needs its own pre-finalization DA bundle and it is not present, enter `AWAIT_DA` with bounded retry → `HALTED` on exhaustion. A missing local bundle for an un-finalized batch is a **defined fault**, never silent. **[BINARY]** Phase 1 retries its own bundle 5 times, 200 ms apart: a bundle this process wrote is not subject to network latency, so a miss that survives a few quick retries is local corruption or loss, and waiting longer only delays the halt. The count and interval are local liveness knobs fixed in the worker; exhausting them always halts, so neither affects correctness.
-- **Anchor ahead of local frontier (new edge).** If Settlement shows a `FINALIZED` batch at a height this node never produced (a restored old disk), `RECONCILE_FINALIZED_ROOT` **MUST** distinguish *local-absent* (→ re-derive forward from the anchor, `REPLAY_POST_ANCHOR`) from *root mismatch at a height local did produce* (→ `HALTED`).
+- **Anchor ahead of local frontier (new edge).** If Settlement shows a `FINALIZED` batch at a height this node never produced (a restored old disk), `RECONCILE_FINALIZED_ROOT` **MUST** distinguish *local-absent* (→ re-derive forward from the cursor and compare at the anchor, `REPLAY_POST_ANCHOR`) from *root mismatch at a height local did produce* (→ `HALTED`).
 - **Intermediate-finalized mismatch (new fail-closed edge).** If forward replay disagrees with **any** intermediate finalized batch root between the anchor and the local frontier → `HALTED`.
 - **Reorg deeper than `confirmationDepth`.** The executor reads a momentum only once it is `confirmationDepth` momenta below the node's frontier, so a reorg that retracts a momentum it consumed is deeper than that. Any such retraction, at any depth, **MUST** halt the domain: the worker exits with its halted status and names `reorg deeper than confirmationDepth`, and the live loop never rolls back. On a restart, a domain whose last committed momentum the reorg left in place resumes from it on the new chain, and one whose last committed momentum the reorg replaced halts again at boot, naming the cursor's momentum, the fork parent and the entry to pass. Only an explicit operator action rolls back: started with `-rollback-reorg <domainId>:<momentumHash>` naming the momentum the domain's committed cursor holds, the worker rolls the domain back once, at boot, to its newest snapshot at or below the fork parent and re-derives forward on the new chain. An entry acts only while the cursor holds that exact momentum. A fork below every momentum the domain still has a record of (its last `confirmationDepth` + 1 committed momenta) halts at boot with or without an entry; the remedy is to remove the domain directory and re-sync.
 
@@ -362,20 +366,20 @@ any state ─ consistency fault ─▶ HALTED (terminal until operator action)
 | Failure | Detection | Behaviour | Transition |
 |---|---|---|---|
 | Malformed `ContractEffects` | Blob validation (`SPEC.md` §14.3, §27.1a) | `RUNTIME_FAULT`, full rollback, failure receipt | stays `READY` |
-| Trie root mismatch (incremental ≠ recompute) | post-apply check (`SPEC.md` §13.5) | internal corruption | → `HALTED` |
+| Snapshot root mismatch | boot: the loaded snapshot's root is not the cursor's `postStateRoot` | internal corruption | → `HALTED` |
 | `DAHash` round-trip mismatch | §5.4 | bundle serialization/persistence wrong | → `HALTED` |
 | Recovery-anchor root mismatch | §14 | local state corrupt/substituted | → `HALTED` |
 | Reorg (consumed momentum retracted) | momentum-hash change at a height the worker consumed | halt at any depth; the live loop never rolls back. At boot, a `-rollback-reorg` entry naming the domain's committed cursor rolls the domain back once to its newest snapshot at or below the fork parent, and the worker re-derives on the new chain (§14) | → `HALTED`; → `BOOT` on an operator restart |
 | Crash mid-batch | worker exit or signal | supervisor restarts the worker with backoff (§1.5); full recovery state machine | → `BOOT` |
-| Disk full / OOM | write failure / OOM kill / memory-limit kill | fail-closed; no partial submit. A failed batch-commit write, an OOM kill or a memory-limit kill ends the worker, and the supervisor restarts it with backoff (§1.5). Any other failed local write halts (§14). | → `BOOT`; → `HALTED` after repeated failures without progress (§1.5), or at once for a write outside the batch commit |
+| Disk full / OOM | write failure / OOM kill / memory-limit kill | fail-closed; no partial submit. A failed write of a batch commit, a bundle or a receipt sidecar, an OOM kill or a memory-limit kill ends the worker, and the supervisor restarts it with backoff (§1.5). A failed code-store write, or a failed write of a recovery file at boot, halts (§14). | → `BOOT`; → `HALTED` after repeated failures without progress (§1.5), or at once for the writes that halt |
 | znnd unavailable, or its frontier behind the recorded momentum window | RPC timeout or read failure | the worker retries at a fixed interval (5 attempts, 1 s apart) without advancing its cursor, then exits; the supervisor restarts it with backoff until the source recovers (§1.5) | stays; → `BOOT` after max retries |
-| Assignment consistency fault | worker decode: a named send not found, undecodable, or naming another domain; an assignment not starting at the next expected ordinal; a Settlement account-block in a momentum below version 3 | halt; never a receipt status | → `HALTED` |
+| Assignment consistency fault | worker decode: a named send not found, undecodable, or naming another domain; an assignment not starting at the next expected ordinal; an input chain value that differs from the one the worker computes; a Settlement account-block in a momentum below version 3 | halt; never a receipt status | → `HALTED` |
 | Withdrawal-cap read unavailable | supervisor cannot serve a cap lookup during `Apply` | a source outage, not a halt: the worker ends and the supervisor restarts it with backoff (§1.5); the input is re-executed from its committed position | → `BOOT` |
 | Submission rejected (contiguity) | account-block rejected | the supervisor retries the batch with backoff and reports an operator error after 5 consecutive rejections | → `READY` |
 | Duplicate instance | lease acquisition fails | exit immediately | never leaves `BOOT` |
 | Malformed worker message | supervisor decode | message discarded; worker killed and restarted with backoff (§1.5) | → `BOOT`; → `HALTED` after repeated failures without progress (§1.5) |
-| Code-store read/write failure on a deploy or upgrade | plugin store layer — absent record, a record whose layout check fails, an absent chunk, a checksum failure, an I/O fault, or a failed memoizing write | halt; never a receipt status | → `HALTED` |
-| Deploy/upgrade pipeline failure | assembly, hash/length mismatch, validation, instrumentation, or compile (`SPEC.md` §11.3) | `VALIDATION_FAILED` receipt, no contract created; never a halt | stays `READY` |
+| Code-store failure | plugin store layer — on a call that must rebuild the instrumented module, an assembled module that is absent or fails its hash; on any call, an I/O fault; on a deploy or upgrade, a failed write | halt; never a receipt status | → `HALTED` |
+| Deploy/upgrade pipeline failure | a payload that does not match its `payload_hash` or `total_size` (`../phase-2/SPEC.md` §8.2), validation, instrumentation, or compile (§C.8) | `VALIDATION_FAILED` receipt, no contract created; never a halt | stays `READY` |
 
 **[BINARY]** The worker's znnd retry uses a fixed interval rather than a growing one: a local node catching up, or a transient RPC failure, is not a condition a longer wait helps with, and a fixed interval keeps the time to each worker restart predictable for an operator. The supervisor's restart delay grows instead (§1.5), because it spaces the restarts of a worker whose source stays unavailable, and such an outage never halts the domain. Like the `AWAIT_DA` schedule (§14), the count and interval are fixed in the worker and never affect correctness. `confirmationDepth` (§17) is safety-relevant and stays a required configuration field with no built-in default.
 
@@ -393,11 +397,13 @@ any state ─ consistency fault ─▶ HALTED (terminal until operator action)
 ├── bundles/           # DA bundles keyed by DAHash; Phase 1 retains every bundle (see below)
 ├── receipts/          # receipt sidecars keyed by DAHash: the batch's receipts, the receiptRoot leaves (§21.2)
 ├── wasm-code/         # WASM plugin's node-local code store (§2 Principle 3); not rolled back on reorg (§15)
-├── cursor             # atomic writes: lastInputSeq, postStateRoot, momentumHeight, momentumHash, nextOrdinal, nextBatchId
+├── cursor             # atomic writes: lastInputSeq, postStateRoot, momentumHeight, momentumHash, nextOrdinal, inputTrail, nextBatchId
 ├── momentum_hashes/   # height → hash, for reorg detection
-├── batches/           # built batch metadata { batchId, status, firstInputSeq, lastInputSeq, preStateRoot, postStateRoot, daHash, commitment }
+├── batches/           # built batch metadata { batchId, status, firstInputSeq, lastInputSeq, preStateRoot, postStateRoot, daHash, commitment, inputFees }
+├── pruned.json        # the input below which a verified anchor pruned the batch records (§14)
+├── recut.json         # a commit that replaces records after a re-cut (§5.5), kept until the supervisor has the replacing batches
 ├── worker.lock        # the worker's exclusive lock on this directory
-└── meta.json          # { domainId, executorId }, written once at first boot and compared on every later boot
+└── meta.json          # { domainId, executorId, stateFormat }, written once at first boot and compared on every later boot
 ```
 
 The state store holds the domain's leaves in memory and has no `state/` directory. A snapshot in `snapshots/` is its only on-disk copy: boot loads the snapshot at the cursor's position whose root equals the cursor's `postStateRoot`, halts if there is none, and follows the ledger from there (§14).
@@ -434,7 +440,7 @@ domainId, stfSpecHash                                # identity (SPEC §6)
 memoryLimit, cpuLimit                                # bytes and CPUs; enforced by the supervisor (§1.5)
 ```
 
-**[BINARY]** The supervisor hands each worker its own entry's `domainId` and `stfSpecHash`, plus `executorAddress`, `networkName`, `confirmationDepth`, `storagePath` and `maxPendingBatches`, over the worker channel (§1.5). A worker receives no other configuration, and never `submissionKeySource`.
+**[BINARY]** The supervisor hands each worker its own entry's `domainId` and `stfSpecHash`, plus `executorAddress`, `pillarName`, `networkName`, `confirmationDepth`, `storagePath`, `maxPendingBatches`, the domain's `genesisStateRoot` from Settlement and any `-rollback-reorg` hash for the domain (§14), over the worker channel (§1.5). A worker receives no other configuration, and never `submissionKeySource`.
 
 **[BINARY] Node requirements.** The `znnd` node at `znndEndpoint` **MUST** serve version-3 momenta (`StateRootSpork` active) and retain state-tree versions for at least as far back as the executor reads. A non-archive node keeps about two days beyond the rollback window; an executor that lags further, or re-syncs a domain from genesis, needs an archive node.
 
@@ -448,7 +454,7 @@ allowPlaintextZnndEndpoint : default false          # as the supervisor's; refus
 storagePath                                         # the gateway's own store; never an executor's storagePath
 listenAddress         : string                      # default "127.0.0.1:35999"; HTTP and WebSocket
 allowedOrigins        : [string]                    # CORS; empty allows none
-simulation            : { enabled, maxGas, timeoutMs, maxConcurrent, uid, allowUnisolated }   # §21.8; defaults true, 100_000_000, 2000, 2 and, for allowUnisolated, false; uid is an optional dedicated uid for the simulator processes; allowUnisolated is refused on networkName mainnet
+simulation            : { enabled, maxGas, timeoutMs, maxConcurrent, uid, allowUnisolated }   # §21.8; defaults true, 100_000_000, 2000, 2 and, for allowUnisolated, false; uid is a dedicated uid for the simulator processes, required as root on Linux and ignored elsewhere; allowUnisolated is refused on networkName mainnet
 domains               : one entry per served domain (below)
 ```
 
@@ -470,16 +476,16 @@ workerBinary          : string                      # absolute path of the domai
 
 | Capability | Source |
 |---|---|
-| Momentum content / headers / state root / proof | `rpc/api/ledger.go` `GetDetailedMomentumsByHeight:456`, `GetMomentumsByHeight`, `GetStateRoot:359`, `GetProof:371` |
-| Settlement contract: every `SPEC.md` §5.3 method, its ABI, address and spork | `vm/embedded/implementation/settlement.go`, `vm/embedded/definition/settlement.go`, `common/types/address.go`, `common/types/spork.go` (go-zenon `feature/settlement`) |
+| Momentum content / headers / state root / proof | `rpc/api/ledger.go` `GetDetailedMomentumsByHeight:789`, `GetMomentumsByHeight`, `GetStateRoot:575`, `GetProof:591` |
+| Settlement contract: every released method (§5.1), its ABI, address and spork | `vm/embedded/implementation/settlement.go`, `vm/embedded/definition/settlement.go`, `common/types/address.go`, `common/types/spork.go` (go-zenon `feature/settlement`) |
 | Account-block publishing and signing | `rpc/api/ledger.go` `PublishRawTransaction`, `wallet/keypair.go`, `vm/plasma.go` `GetBasePlasmaForAccountBlock` |
-| Canonical ordering primitives | `common/types/account_header.go:50` (`Bytes()`), `chain/nom/momentum_content.go:58` (sort) |
-| Path-native SMT API | `common/trie/pathapi.go:39,49`, `compact.go`, `proof.go:235,254`, `hash.go:47,54` |
+| Canonical ordering primitives | `common/types/account_header.go:77` (`Bytes()`), `chain/nom/momentum_content.go:84` (sort) |
+| Path-native SMT API | `common/trie/pathapi.go:44,54`, `compact.go`, `proof.go:197,204`, `hash.go:48,64` |
 | Embedded-contract + spork registration pattern | `vm/embedded/embedded.go` (`GetEmbeddedMethod`, `applyHtlcDiffs`, `applySettlementDiffs`), `vm/vm_context/spork.go` (`IsHtlcSporkEnforced`, `IsOffchainExecutionSporkEnforced`), `common/types/spork.go` (`HtlcSpork`, `OffchainExecutionSpork`), `common/types/address.go` (`HtlcContract`, `SettlementContract`) |
-| Pillar registry read + time-locked admin pattern | `chain/momentum/embedded.go` (`GetActivePillars`), `vm/embedded/definition/pillars.go` (`PillarInfo.RewardWithdrawAddress`), `vm/embedded/implementation/common.go` (`TimeChallenge`) |
-| Deterministic WASM runtime (validation, instrumentation, gas metering, three-import host ABI, `Apply` for every §27.5 input kind) | `plugins/wasm/` (zeno-executor) |
+| Pillar registry read + time-locked admin pattern | `chain/momentum/embedded.go` (`GetActivePillars`), `vm/embedded/definition/pillars.go` (`PillarInfo.RewardWithdrawAddress`), `vm/embedded/implementation/settlement.go` (`settlementTimeChallenge`) |
+| Deterministic WASM runtime (validation, instrumentation, gas metering, three-import host ABI, `Apply` for input kinds 0, 1, 7 and 8) | `plugins/wasm/` (zeno-executor) |
 | Node-local content-addressed code store (memoization tier, §2 Principle 3) | `plugins/wasm/codestore.go` (zeno-executor) |
-| Settlement storage read path: exported key builders, and ordinal entries that name their send | `vm/embedded/definition/settlement.go` (`DomainInputOrdinal.SourceAccountBlockHash`, the `*Key` builders), `rpc/api/embedded/settlement.go` (go-zenon `feature/settlement`) |
+| Settlement storage read path: exported key builders (two exceptions, §5.1), and ordinal entries that name their send | `vm/embedded/definition/settlement.go` (`DomainInputOrdinal.SourceAccountBlockHash`, the `*Key` builders), `rpc/api/embedded/settlement.go` (go-zenon `feature/settlement`) |
 
 **Upstream dependencies and their build status — each is required before the capability it blocks:**
 
@@ -493,13 +499,13 @@ Numbers are stable; no surviving row is renumbered. A gap means that prerequisit
 
 ## 19. Conformance
 
-**[CORE] (preconditions):** SMT vectors green (14/14); trie adversarial tests green incl. the double-hash trap; path-native API vectors (CV-PATH-1/2) and applier vectors (CV-APPLY-1/2) green; the binary uses **only** the path-native API — a grep for `VerifyProof(`/`VerifyAbsence(`/`NodeTree`/`stagedApplier` outside the L1 adapter returns zero; the L2 `StateDiff` applier preserves present-empty and never folds empty→delete (`SPEC.md` §13.5.1, §13.6); every vector of `execution-conformance-v1.json` reproduced byte-for-byte, on every CI architecture (`SPEC.md` §31).
+**[CORE] (preconditions):** every vector of `smt-v2-test-vectors.json` green in go-zenon's suite, and every one with an expected root in the executor's; trie adversarial tests green incl. the double-hash trap; path-native API vectors (CV-PATH-1/2) and the applier vector CV-APPLY-1 green; the binary uses **only** the path-native API — a grep for `VerifyProof(`/`VerifyAbsence(`/`NodeTree`/`stagedApplier` outside the L1 adapter returns zero; the L2 `StateDiff` applier preserves present-empty and never folds empty→delete (`SPEC.md` §13.5.1, §13.6); every vector of `execution-conformance-v1.json` reproduced byte-for-byte, on every CI architecture (`SPEC.md` §31).
 
 **[BINARY] (component):** input-sequence derivation is identical across two independent implementations for identical momentum content; replay determinism (same inputs → identical roots, `ExecutionResult`s, `DAHash`); `DAHash` reproducibility; batch-commitment round-trip (present-but-empty `proofData`; unknown `protocol_version` rejected); a malformed `ContractEffects` blob → `RUNTIME_FAULT`; a malformed canonical input encoding → halt.
 
 **[BINARY] (operational):** crash recovery reconciles against the finalized anchor with no reorder/skip/duplicate; reorg rollback; equivocation (lease) — non-holder exits; snapshot substitution → halt.
 
-**[BINARY] (gateway):** a `LOCAL` and a `REMOTE` gateway over the same domain return identical `latest` and `finalized` responses; a corrupted bundle, sidecar or batch root marks the domain `INCONSISTENT` and nothing past it is served; a retracted pending batch disappears from `pending`; every proof the gateway returns verifies with `VerifyProofByPath` / `VerifyAbsenceByPath` against the root it names.
+**[BINARY] (gateway):** a `LOCAL` and a `REMOTE` gateway over the same domain return identical `latest` and `finalized` responses; a corrupted bundle, sidecar or batch root marks the domain `INCONSISTENT` and nothing past it is served; a retracted pending batch disappears from `pending`; every state proof the gateway returns verifies with `VerifyProofByPath` / `VerifyAbsenceByPath`, and every receipt, event and outbox proof as a `MerkleProof`, against the root it names.
 
 ---
 
@@ -507,7 +513,7 @@ Numbers are stable; no surviving row is renumbered. A gap means that prerequisit
 
 | Phase | Roles active | Domains | This binary |
 |---|---|---|---|
-| Phase 1 (testnet) | Executor | One WASM `L1_NATIVE`, `SINGLE` proposer | Supervisor + one worker, single-instance lease, recovery state machine; gateway on by default |
+| Phase 1 (testnet) | Executor | One WASM `L1_NATIVE`, round-robin proposer | Supervisor + one worker, single-instance lease, recovery state machine; gateway on by default |
 | Phase 2 (mainnet) | Executor | Specified in `../phase-2/` | Validity proofs (`ZK_VALIDITY`), verified by Settlement (`SPEC.md` §6.3) |
 
 The generic-runtime / pure-STF-plugin / uniform-commitment seam does not change across phases; new domains, new executors and the relay role are additive.
@@ -524,14 +530,14 @@ The gateway serves L2 data to wallets, dApps, explorers and other gateways throu
 - **[BINARY]** It **MUST** apply `StateDiff`s with the canonical L2 applier (`SPEC.md` §13.5.1) over the path-native trie API (§5.3), under the same prohibitions as the state store. It **MUST NOT** load a domain plugin into its own process: its state comes from bundles, and simulation (§21.8) runs the domain's worker binary as a child process.
 - **[BINARY]** It does not re-execute. It checks that published data matches the commitment, not that execution was correct: an executor that commits a wrong but self-consistent batch passes the gateway's checks.
 
-> *Informative.* Every domain's per-input effects have one shape (`Effects`, §7), and every bundle has one layout (`SPEC.md` §20). That is what lets one gateway serve every domain without running any of them.
+> *Informative.* Every domain's per-input effects have one shape (`Effects`, §7), and every bundle has one layout (`../phase-2/SPEC.md` §14). That is what lets one gateway serve every domain without running any of them.
 
 ### 21.2 Sources
 
 A batch's data is its bundle, its receipt sidecar and its commitment.
 
 - **Receipt sidecar.** The canonical encodings of the batch's receipts (`SPEC.md` §27.7), ascending by `globalInputIndex`, as a `List<Bytes>` (§27.0). They are exactly the `receiptRoot` leaves. A bundle does not carry receipts (`SPEC.md` §20), and a receipt's status, `gasUsed` and `abortCode` are not derivable from the bundle, so the worker writes the sidecar beside the bundle (§16).
-- **`LOCAL`.** The gateway reads `batches/`, `bundles/` and `receipts/` under the executor's domain directory, read-only. Batch records give it built-but-unsubmitted batches, so a `LOCAL` gateway serves `pending`. The operator grants the gateway's user read access to those three directories and no others.
+- **`LOCAL`.** The gateway reads `batches/`, `bundles/` and `receipts/` under the executor's domain directory, read-only. Batch records give it built-but-unsubmitted batches, so a `LOCAL` gateway serves `pending`. The worker makes the files in those three directories readable by other users, and no other file it writes except the empty `worker.lock`.
 - **`REMOTE`.** The gateway reads batch entries from Settlement (§5.5) and fetches each batch's bundle and sidecar by `DAHash` from its `upstreams` (§21.5). A `REMOTE` gateway serves `latest` and `finalized` only.
 
 **[BINARY] Checks, per batch, before anything from it is served at `latest` or `finalized`:**
@@ -541,7 +547,9 @@ A batch's data is its bundle, its receipt sidecar and its commitment.
 3. The root after applying the batch's `StateDiff`s to the previous batch's post-state equals `postStateRoot`.
 4. Each receipt's `stateDiffHash`, `returnHash`, `eventRoot` and `outboxRoot` match the bundle's `ExecutionResult` for the same input (`SPEC.md` §15).
 
-`DAHash`, `receiptRoot` and `postStateRoot` are read from the Settlement batch entry with a verified proof (§5.5). A failed check marks the domain **`INCONSISTENT`**: the gateway stops advancing it, keeps serving data up to the last good batch, reports the status in `zeno_getHead` and logs an operator alarm. A pending batch gets checks 2–4 against its own batch record and is served unverified.
+5. The records are, in order, the inputs Settlement admitted for the domain, and each record's input data is the canonical encoding of the input its L1 send made (`../phase-2/EXECUTOR.md` §12).
+
+`DAHash`, `receiptRoot` and `postStateRoot` are read from the Settlement batch entry with a verified proof (§5.5). A failed check marks the domain **`INCONSISTENT`**: the gateway stops advancing it, keeps serving data up to the last good batch, reports the status in `zeno_getHead` and logs an operator alarm. A pending batch gets the same checks against its own batch record and is served unverified. One that fails check 5 stays unpublished and does not change the domain's status.
 
 **Retraction.** A `LOCAL` gateway re-reads batch records as it follows. A pending batch whose record disappears or changes (a worker rollback, §14) is retracted, and `pending` falls back to the last batch still recorded.
 
@@ -553,11 +561,12 @@ A batch's data is its bundle, its receipt sidecar and its commitment.
 |---|---|
 | `zeno_chainInfo(domainId)` | `networkName`, `chain_id` (`SPEC.md` §9.1), `runtimeKind`, `stfSpecHash`, the profiles the domain implements with their features, and its views (§21.4) |
 | `zeno_getHead(domainId)` | The `pending`, `latest` and `finalized` batch, each with `batchId`, `lastInputSeq`, `postStateRoot`; the domain status (`SYNCING`, `OK`, `INCONSISTENT`) |
-| `zeno_getBatch(domainId, tag)` | The commitment fields and the batch's inputs, each with `globalInputIndex`, L1 send hash and receipt status |
+| `zeno_getBatch(domainId, tag)` | The batch's input range, its state, receipt and outbox roots, its `daHash`, and its inputs, each with `globalInputIndex`, L1 send hash and receipt status |
 | `zeno_getReceipt(sendHash)` | The domain, `globalInputIndex`, `batchId`, the tag the batch has reached, the receipt, `ReturnData`, events, outbox messages, the L1 sender, and the domain's decoded input |
+| `zeno_getReceiptProof(sendHash)` | What proves an input and its events against the batch's `receiptRoot`: the canonical input and receipt, the receipt's inclusion proof, and each event with its proof against the receipt's `eventRoot` |
 | `zeno_getInputs(filter)` | Input history: inputs by domain, filtered by receipt `contractId`, `sender`, `inputKind` and batch range (`fromBatch`, `toBatch`), each with its send hash, sender, batch, receipt summary and decoded input; paged, newest first |
 | `zeno_getStateAt(domainId, path, tag)` | The value at a 32-byte SMT path: present, present-empty or absent (`SPEC.md` §13.6) |
-| `zeno_getProof(domainId, paths, tag)` | Values plus `proof-format.md` V1 proofs against the named batch's `postStateRoot` |
+| `zeno_getProof(domainId, paths, tag)` | Values plus `smt-v2` proofs (`../artifacts/smt-v2-proof-format.md`) against the named batch's `postStateRoot` |
 | `zeno_getEvents(filter)` | Events by domain, contract, topics and batch range; paged |
 | `zeno_getOutbox(filter)`, `zeno_getOutboxProof(outboxId)` | Outbox messages by domain, recipient and batch range; one message's `RelayMessage` inclusion proof (`SPEC.md` §27.3) and its `processedOutbox` state |
 | `zeno_getBundle(daHash)`, `zeno_getReceiptSidecar(daHash)` | Raw bundle and receipt-sidecar bytes, hex |
@@ -569,7 +578,7 @@ The method set is the same for every domain. Domain-specific reads go through `z
 
 **Errors.** `-32001` unknown domain; `-32002` not available at the tag (no `pending` from a `REMOTE` gateway, or a version older than retained); `-32003` domain `INCONSISTENT` past the requested batch; `-32004` not found; `-32005` the domain has no such view; `-32006` simulation unavailable or over its limits.
 
-`zeno_getInputs` is generic: every receipt carries a `contractId`, zero when the input concerns no contract (`SPEC.md` §15), and every input has an L1 sender. A contract's history is every input whose receipt names it, from its `DeployContractFinalize` on: calls, deposits, upgrades, ownership transfers and storage purchases, successful or not.
+`zeno_getInputs` is generic: every receipt carries a `contractId`, zero when the input concerns no contract (`SPEC.md` §15), and every input has an L1 sender. A contract's history is every input whose receipt names it, from the input that deployed it on: calls, deposits, upgrades, ownership transfers and storage purchases, successful or not.
 
 > *Informative.* The shape follows Ethereum's JSON-RPC: tags for `pending`/`latest`/`finalized`, receipts by transaction hash, storage reads with proofs, log filters, subscriptions. `zeno_simulate` covers both `eth_call` and `eth_estimateGas`. There is no send method: inputs are L1 account-blocks published through `znnd`.
 
@@ -579,22 +588,22 @@ Each domain's state means something only under that domain's key layout and voca
 
 - **[BINARY]** A domain's `Reader` (§7) is linked into the gateway, as its plugin is linked into its worker (§1.4). It declares the domain's views; `zeno_chainInfo` lists each view's name, parameters and result fields.
 - **[BINARY]** A view reads only gateway state and indexes, and never executes. A view built on state **MUST** return, with its result, every path it read and a proof of each against the root the response names, so a client can re-derive the result from verified values instead of trusting the gateway's interpretation.
-- **[BINARY]** A domain without a `Reader` is served by every generic method; `zeno_read` on it is error `-32005`.
+- **[BINARY]** A domain without a `Reader` is served by every generic method except `zeno_simulate`, which is error `-32006`; `zeno_read` on it is error `-32005`.
 
 **Profiles.** A **profile** is a named, versioned set of views with fixed parameters and result shapes, which any domain may implement. Clients build features against a profile, never against a `runtimeKind`, so a new runtime that implements a profile works in every client that supports it. `zeno_chainInfo` lists each profile a domain implements and the profile's feature flags. A domain **MAY** declare views outside any profile; clients reach them through `zeno_read` without built-in support.
 
-**The `contracts/1` profile** is for runtimes with deployable contracts called through Settlement's contract inputs (`SPEC.md` §27.5 kinds 0–7).
+**The `contracts/1` profile** is for runtimes with deployable contracts called through Settlement's contract inputs (`../phase-2/SPEC.md` §21.5 kinds 0, 1, 7 and 8).
 
 | View | Params | Returns |
 |---|---|---|
 | `contract` | `contractId` | `codeHash` (executable), `sourceCodeHash` (as deployed), `upgradePolicy`, `owner`, `ownerCaller` (the owner leaf's caller hash), `quota` `{purchased, used}`, `nativeAddress` (`SPEC.md` §9.2), with the paths and proofs they come from. A field the runtime does not have is `null` |
 | `storage` | `contractId`, `key` | The value under the runtime's storage key for that contract, with its path and proof. `key` is the runtime's contract-local key: a `local_key` for WASM, a 32-byte slot for a slot-addressed runtime |
 | `contractsByDeployer` | `address`, optional `cursor` | Contracts created by a successful deploy from that L1 address, newest first, each with its creating send hash, 100 per page with a `nextCursor` |
-| `module` | `sourceCodeHash` | The deployed bytes reassembled from `deployChunkData` across bundles, returned only when `SHA3-256(bytes) = sourceCodeHash` |
+| `module` | `sourceCodeHash` | The deployed bytes, taken from the payload of the input that first deployed them or upgraded to them, returned only when `SHA3-256(bytes) = sourceCodeHash` |
 | `resolveNativeAddress` | `address` | The `contractId` whose native form is `address`. Only when `nativeAddresses` is set |
 | `nativeCaller` | `l1Address` | The canonical `caller` of that L1 address and its native form. Only when `nativeAddresses` is set |
 
-Feature flags, each `true` or `false`: `upgrade` (`UpgradeContract` can succeed), `ownershipTransfer`, `storageQuota` (`BuyStorage` meaningful), `payableCalls`, `deposits`, `nativeAddresses` (the runtime exposes native forms, `SPEC.md` §9.2). A client shows and accepts native forms only through these views and never derives one itself. The profile also names `interfaceEncodings`: the contract-interface encodings this runtime's contracts use (for example `zeno-selector-v1` for the Rust contract SDK's convention), which tells a client which encoder builds a call payload.
+Feature flags, each `true` or `false`: `upgrade` (an upgrade can succeed), `ownershipTransfer`, `storageQuota` (`BuyStorage` meaningful), `payableCalls`, `deposits`, `nativeAddresses` (the runtime exposes native forms, `SPEC.md` §9.2). A client shows and accepts native forms only through these views and never derives one itself. The profile also names `interfaceEncodings`: the contract-interface encodings this runtime's contracts use (for example `zeno-selector-v1` for the Rust contract SDK's convention), which tells a client which encoder builds a call payload.
 
 The WASM domain implements `contracts/1` with every feature flag `true` except `nativeAddresses`, and `interfaceEncodings = ["zeno-selector-v1"]`. Its `storage` path is `SHA3-256(contractId ‖ local_key)` (`SPEC.md` §13.3), and `contract` reads the reserved leaves (`SPEC.md` §12, §13.8).
 
@@ -606,7 +615,7 @@ The WASM domain implements `contracts/1` with every feature flag `true` except `
 
 - **[BINARY]** The gateway keeps its own state store, separate from any executor's. It **MUST** serve state at every batch from the oldest batch not yet `finalized` through `pending`, and at `finalized`. Older versions **MAY** be discarded.
 - **[BINARY]** Its indexes — send hash to input, receipts, events, outbox messages, deployer to contracts, receipt `contractId` to inputs, L1 sender to inputs, and native address to contract where the runtime has native forms — are append-only and retained for every batch it has indexed. A rollback of a pending batch removes that batch's entries.
-- **[BINARY]** For each input it records the L1 sender of the source account-block, read from `znnd` by the send hash in the canonical input encoding (`SPEC.md` §27.5).
+- **[BINARY]** For each input it records the L1 sender of the source account-block, read from `znnd` by the send hash in the canonical input encoding (`../phase-2/SPEC.md` §21.5).
 
 ### 21.7 Exposure
 
@@ -616,11 +625,11 @@ The WASM domain implements `contracts/1` with every feature flag `true` except `
 
 `zeno_simulate` runs an input against a committed or pending state without committing anything. It is how a client reads a contract through a method that only returns data, previews a call's outcome, and estimates its gas, for any runtime.
 
-- **[BINARY]** Input: `kind` (`CallL2` or `Deposit`, `SPEC.md` §27.5 kinds 0 and 1), the L1 `sender`, `targetContract`, `payload` for `CallL2`, an optional `deposit` `{asset, amount}`, and `plasmaLimit`. The result is the would-be receipt fields — status, `gasUsed`, `abortCode`, `ReturnData` or revert data — plus events, outbox messages and the `StateDiff`, and the `inputIndex`, `momentumHeight`, `momentumTime` and `momentumHash` it ran under, marked `simulated: true`. A simulation is never `verified`.
+- **[BINARY]** Input: `kind` (`CallL2` or `Deposit`, `../phase-2/SPEC.md` §21.5 kinds 0 and 1), the L1 `sender`, `targetContract`, `payload` for `CallL2`, an optional `deposit` `{asset, amount}`, and `plasmaLimit`. The result is the would-be receipt fields — status, `gasUsed`, `abortCode`, `ReturnData` or revert data — plus events, outbox messages and the `StateDiff`, and the `inputIndex`, `momentumHeight`, `momentumTime` and `momentumHash` it ran under, marked `simulated: true`. A simulation is never `verified`.
 - **[BINARY]** The gateway runs the domain's own worker binary in simulate mode as a child process, one pool per domain. In simulate mode the worker opens no domain directory, keeps no cursor, persists nothing and talks only to the gateway over a local channel. Its `Apply` reads state through a read-only accessor the gateway serves at `tag`'s version. A crash or timeout ends that simulation with `-32006` and the gateway replaces the process.
 - **[BINARY]** Context: `caller` derived from `sender` (`SPEC.md` §9.2), the latest confirmed momentum's height, time and hash, and an `input_index` one past the domain's last known input. The runtime's post-execution rules (`SPEC.md` §10.6) apply unchanged, so the status is the one a real input would get against the same state and context.
 - **[BINARY]** `plasmaLimit` is capped at `simulation.maxGas`; a larger request is error `-32006`, never clamped. `timeoutMs` and `maxConcurrent` bound the work an anonymous caller can cause. `enabled = false` turns the method off.
-- **[BINARY]** The gateway **MUST** refuse simulation, exiting 78, where it cannot give its simulators cgroup v2 memory, CPU and pids limits and a network namespace of their own, and, as root, where its delegated cgroup's finite `pids.max` is below 1024 per concurrent simulator plus 256, unless `simulation.allowUnisolated` is `true`. As root on Linux, limits and uid separation stay required whatever it says. Each simulator runs in an empty network namespace whose only interface, loopback, is down. The mainnet refusals and the start-up chain check of §1.5 apply to the gateway.
+- **[BINARY]** The gateway **MUST** refuse simulation, exiting 78, where it cannot give its simulators cgroup v2 memory, CPU and pids limits and a network namespace of their own, and, as root, where its delegated cgroup's finite `pids.max` is below 1024 per concurrent simulator plus 256, unless `simulation.allowUnisolated` is `true`. As root, limits and uid separation stay required whatever it says, and the gateway exits 1 without them (78 when `simulation.uid` is missing). Each simulator runs in an empty network namespace whose only interface, loopback, is down. The mainnet refusals and the start-up chain check of §1.5 apply to the gateway.
 
 > *Informative.* A simulated result can differ from the real one: other inputs may land first, and the momentum context moves on. It is a preview, not a promise.
 

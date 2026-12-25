@@ -8,6 +8,12 @@ Decision and revision history for the Phase 2 document set (`SPEC.md`, the impro
 
 Assembled from `OUTLINE.md`, the carried text of the Phase 1 SPEC and IMP-01 to IMP-07.
 
+### 2026-12-23: the delay of a raised batch cap, and the name of the pause method
+
+- `SPEC.md` §17: a `SetAssetConfig` that raises `MaxBatchWithdrawal` waits `AdministratorDelay`, as E01-14 item 6 decides and Settlement implements it. Settlement keeps its own scoped challenges and does not use the helper the bridge and liquidity contracts share.
+- `STATUS.md`: release 0.1.1 names the pause method `Pause`; `SPEC.md` names it `SetPause`. The built list names the bundle layout of §14 and the input kinds of §21.5.
+- `../phase-1/EXECUTOR.md` v0.12.5: the sections that still described the build before protocol version 2.
+
 ### 2026-12-23: the security level of the validity verifier
 
 - `SPEC.md` §D.4: Groth16 over BN254 gives about 100 bits of security, and Zeno accepts that level. SP1's wrap offers no other curve. This closes the first of the four decisions open from the external research review.
