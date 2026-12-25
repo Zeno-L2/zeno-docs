@@ -1,6 +1,6 @@
 # Phase 1 activation runbook
 
-**Status: draft.** Every devnet step was run on the local devnet of zeno-devnet. The runs are recorded in "Devnet run record" at the end. On release 0.1.1 the devnet ran B.1 to B.10, D.1, D.3 and the flows of F.9. The other devnet steps last ran on earlier commits, some of them in an earlier form, and their text now follows the code of the release. C.11 is new, and the steps marked `not run on devnet` have never run there. A.1 was rehearsed on five separate local networks whose genesis leaves out its four sporks, the last of them set up like a testnet, with parts of A.2, A.4, B and D. A sixth network ran what waits a testnet's day: the second sends of B.9 and B.10, and the flows up to a paid withdrawal.
+**Status: draft.** Every devnet step was run on the local devnet of zeno-devnet. The runs are recorded in "Devnet run record" at the end. On release 0.1.1 the devnet ran B.1 to B.10, D.1, D.3 and the flows of F.9. The other devnet steps last ran on earlier commits, some of them in an earlier form, and their text now follows the code of the release. C.11 is new, and the steps marked `not run on devnet` have never run there. A.1 was rehearsed on five separate local networks whose genesis leaves out its four sporks, the last of them set up like a testnet, with parts of A.2, A.4, B and D. A sixth network ran what waits a testnet's day: the second sends of B.9 and B.10, the flows up to a paid withdrawal, and D.4.
 
 Testnet activation is a later ticket. This runbook is its input, and it is not part of Ticket E2-27.
 
@@ -319,9 +319,21 @@ Also recorded here:
 
 - **Call or command**: the executor-replacement and crash-recovery flows of F.9 (`npm run flow:executor-replacement`, `npm run flow:crash-recovery`), which drive the devnet only. On testnet, the rollback of B.7 replaces the executor, and a crashed executor is started again on the same `storagePath`.
 - **Expected**: both flows end with `PASS`.
-- **Check**: the flow output, and `scripts/devnet.sh status` afterwards. On testnet, the log line of D.1.
+- **Check**: the flow output, and `scripts/devnet.sh status` afterwards. On testnet, D.2's `zeno_getHead` from a gateway beside the executor returns `OK` at Settlement's last batch. The log line of D.1 comes before an executor has caught up, so it does not show that.
 - **Rollback or pause**: none.
 - **Devnet**: `run`
+
+### D.4 Add another pillar's executor
+
+- **Call or command**: any active pillar may register an executor at any time, without the administrator (B.7), and no call removes a member again (Phase 2 SPEC §16.2). In each fee epoch, 8,640 momentums, one member submits the domain's batches (Phase 2 SPEC §6.3). While that member does not run, or has not caught up, the first input of its turn waits for the fallback delay `T` (C.11), 180 momentums or about half an hour. So the operator of the new executor registers last:
+  1. Set up a node as in D.1, with `StateTreeArchive = true` from its first start, and let it sync.
+  2. Start the executor with the fields of D.1: the operator's own `executorAddress`, `pillarName` and key, and the same `networkName` as the other executors. It follows the domain without a registration, rebuilds every accepted batch and sends nothing.
+  3. Start a gateway beside it, with `source` `LOCAL` (D.2). Wait until its `zeno_getHead` returns `OK` and a `latest.batchId` one below the `inputCursor.nextBatchId` that `getDomainInfo` returns.
+  4. Fuse QSR for the executor's address, as in B.4 but from any account, then send `RegisterExecutor(<executor address>)` from the pillar's block-producing address (B.7). It applies at once and can move the turn to the new member in the running epoch.
+- **Expected**: the members take turns by epoch, and each executor follows the batches of the others.
+- **Check**: `getExecutorSet` lists the new member as `ACTIVE` and not `timedOut`. In its epochs `getBatch` names its pillar as `executorPillar`. In the others its log says `is not the primary … and the fallback is not open` when a batch is due.
+- **Rollback or pause**: none, since no call removes a member. When another executor submits in the fallback after the member has held its turn for `T`, the member is marked `timedOut` and left out for the rest of that epoch and the whole next one (go-zenon `vm/embedded/definition/settlement.go:1820-1824`). After that it gets a turn again, and if it still does not run, the wait comes back. So keep the executor running, or register the address of one that runs for the same pillar (B.7). A wrong executor is stopped as in B.7.
+- **Devnet**: `not run on devnet`
 
 ## E. Vault deployment
 
@@ -558,9 +570,11 @@ Sixth network, for the steps that wait a testnet's day: built like the fifth, wi
 | A second send after its last height, 18,320 | sent in 18,338 with the values of the first send: accepted, but nothing changed, and the list showed a new start, due at 26,977 |
 | F.9, three of the scripted flows | pass: each deployed a vault right after the second sends. The deposit, the refund and the withdrawal reached `latest` within a minute, and `finalized` 8,640 momentums after their batches. The two payments were sent within 5 momentums of finality, and `totalReleased` rose by their exact sum, 1.9 ZNN |
 | E.2, E.3, F.1 and F.4 from the console, with a stand-in for the wallet | pass up to Submitted (`latest`), every receipt Verified. The contract page showed both code hashes of `vault.hashes.json` |
+| D.4, with pillar dev2, a node of its own that synced from genesis, and `confirmationDepth` 10 | the executor followed all 15 batches before it was registered, and logged `ready at momentum height 0` before the first of them. Registered in 18,795, it had the turn at once, and the next two inputs were in its batches 12 momentums after their receipt |
+| The same executor stopped in its own turn | an input waited 190 momentums, then dev1's executor submitted it in the fallback and dev2 was marked `timedOut`. The next input took 12 again. The gateway beside the stopped executor said `SYNCING`. Started again, the executor followed the missed batches within seconds |
 | `MinPeers` left at its default of 8, with at most three peers | a new node stayed at height 1, and a pillar kept up with the chain but produced nothing. Both went on once `MinPeers` was lowered |
 
-Not covered: a long chain, where a tree takes hours to build; a firewall, since the fourth network changed ports instead; and nodes of more than one operator.
+Not covered: a long chain, where a tree takes hours to build; a firewall, since the fourth network changed ports instead; and operators on separate machines.
 
 ### 2026-12-23 pass
 
