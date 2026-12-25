@@ -1,6 +1,6 @@
 # Phase 1 activation runbook
 
-**Status: draft.** Every devnet step was run on the local devnet of zeno-devnet. The runs are recorded in "Devnet run record" at the end. On release 0.1.1 the devnet ran B.1 to B.10, D.1, D.3 and the flows of F.9. The other devnet steps last ran on earlier commits, some of them in an earlier form, and their text now follows the code of the release. C.11 is new, and the steps marked `not run on devnet` have never run there. A.1 was rehearsed on five separate local networks whose genesis leaves out its four sporks, the last of them set up like a testnet, with parts of A.2, A.4, B and D. A sixth network ran what waits a testnet's day: the second sends of B.9 and B.10, the flows up to a paid withdrawal, and D.4.
+**Status: draft.** Every devnet step was run on the local devnet of zeno-devnet. The runs are recorded in "Devnet run record" at the end. On release 0.1.1 the devnet ran B.1 to B.10, D.1, D.3 and the flows of F.9. The other devnet steps last ran on earlier commits, some of them in an earlier form, and their text now follows the code of the release. C.11 is new, and the steps marked `not run on devnet` have never run there. A.1 was rehearsed on five separate local networks whose genesis leaves out its four sporks, the last of them set up like a testnet, with parts of A.2, A.4, B and D. A sixth network ran what waits a testnet's day: the second sends of B.9 and B.10, the flows up to a paid withdrawal, D.4 and D.5.
 
 Testnet activation is a later ticket. This runbook is its input, and it is not part of Ticket E2-27.
 
@@ -27,7 +27,7 @@ The Devnet markers:
 - `devnet only`: a public network skips the step (the devnet's genesis, bring-up and wipe, the scripted flows, the vault-testhook deploy and its call, stopping the executor and relaying by hand).
 - `not run on devnet`: a public-network step, written out but not run there.
 
-**Calls that wait a delay are sent twice.** They are `SetAssetConfig`, `SetPeripheryConfig`, `SetDomainConfig`, `SetApprovedDAModes` and a `RegisterDomain` that changes `runtimeConfig`. The first send only records the change, and `embedded.settlement.getTimeChallengesInfo` then lists it with its `dueHeight` and `expiresAtHeight`. The same call, sent again once the delay has passed and at most 8,640 momentums later, applies it; a later send starts over, and so does one with any other value (go-zenon `vm/embedded/implementation/settlement.go:203-237`). One send alone changes nothing. Write down the exact values of the first send: the chain keeps only their hash, and the console fills them in again only in the browser that sent them. While a `PAUSE_SUBMIT` or `PAUSE_RELAY` that covers the call is in force, the second send is refused, and the delay then counts from the end of the pause. A global pause covers every call, a pause of a domain only the calls for that domain, and the status `PAUSED` none. `SoftDelay` below is 8,640 momentums on testnet and 6 on the devnet build.
+**Calls that wait a delay are sent twice.** They are `SetAssetConfig`, `SetPeripheryConfig`, `SetDomainConfig`, `SetApprovedDAModes` and a `RegisterDomain` that changes `runtimeConfig`. The first send only records the change, and `embedded.settlement.getTimeChallengesInfo` then lists it with its `dueHeight` and `expiresAtHeight`. The same call, sent again once the delay has passed and at most 8,640 momentums later, applies it; a later send starts over, and so does one with any other value (go-zenon `vm/embedded/implementation/settlement.go:203-237`). One send alone changes nothing. Write down the exact values of the first send. Settlement keeps only their hash, and the console fills them in again only in the browser that sent them. If they are lost, the block of the first send still holds them. While a `PAUSE_SUBMIT` or `PAUSE_RELAY` that covers the call is in force, the second send is refused, and the delay then counts from the end of the pause. A global pause covers every call, a pause of a domain only the calls for that domain, and the status `PAUSED` none. `SoftDelay` below is 8,640 momentums on testnet and 6 on the devnet build.
 
 A rollback step carries its own marker. It is `run` only when a flow or the console run exercises it, and otherwise `not run on devnet`.
 
@@ -79,7 +79,7 @@ The devnet publishes every port on `127.0.0.1` only, so only the Docker host rea
 
 ## B. Bring-up
 
-On testnet the calls of this stage are sent one at a time. First publish H.1 and do the preparation 1 to 3 of stage E with the administrator's account. Send B.6, B.9, B.10 and, when needed, B.11 from the console's Admin area. The console has no form for B.3 to B.5 and B.7, so send those with znn-typescript-sdk (`embedded.plasma.fuse`, `embedded.settlement.registerExecutor`), B.7 with the pillar's block-producing key.
+On testnet the calls of this stage are sent one at a time. First publish H.1 and do the preparation 1 to 3 of stage E with the administrator's account. Send B.6, B.9, B.10 and, when needed, B.11 from the console's Admin area. The console has no form for B.3 to B.5 and B.7, so send those with znn-typescript-sdk (`embedded.plasma.fuse`, `embedded.settlement.registerExecutor`), B.7 with the pillar's block-producing key. The script after B.11 does it.
 
 ### B.1 Wipe the devnet
 
@@ -170,6 +170,77 @@ On testnet the calls of this stage are sent one at a time. First publish H.1 and
 - **Devnet**: `not run on devnet`
 
 On the devnet the rollback of the whole stage is B.1, then B.2.
+
+### Script for the sends without a console form
+
+It sends the calls of B.3 to B.5, B.7, D.4 and D.5 from an account of a go-zenon key file, such as the block-producing account of a pillar's node. It stops when the node is on another chain than the one you name, asks for the password, shows the sender, sends after a `yes`, and prints whether the contract accepted the call. Save it as `settlement-send.mjs` in a zeno-devnet checkout where `npm ci` has run, since it takes the SDK from there, and run it on a host that may hold the key. The index is the account's place in the key file: for the block-producing address the `Index` in the `Producer` part of the node's `config.json`. The account pays with its fused QSR, or else with proof of work.
+
+```js
+// Usage: node settlement-send.mjs <node URL> <chain id> <key file> <index> <call> [argument ...]
+//   fuse <address> <whole QSR>       fuses QSR for the address
+//   register-executor <address>      from the pillar's block-producing address
+//   collect-reward                   from the pillar's reward address
+import { readFile } from "node:fs/promises"
+import { createInterface } from "node:readline/promises"
+import { Writable } from "node:stream"
+import { Address, KeyFile, Zenon } from "znn-typescript-sdk"
+
+const [url, chain, file, index, call, ...args] = process.argv.slice(2)
+const calls = {
+  fuse: (z) => z.embedded.plasma.fuse(Address.parse(args[0]), BigInt(args[1]) * 100_000_000n),
+  "register-executor": (z) => z.embedded.settlement.registerExecutor(Address.parse(args[0])),
+  "collect-reward": (z) => z.embedded.settlement.collectReward(),
+}
+const stop = (reason) => {
+  console.error(reason)
+  process.exit(1)
+}
+if (!Object.hasOwn(calls, call ?? "")) stop(`the call is one of ${Object.keys(calls).join(", ")}`)
+
+const silent = new Writable({ write: (_chunk, _encoding, done) => done() })
+async function ask(question, hidden = false) {
+  process.stdout.write(question)
+  const lines = createInterface({ input: process.stdin, output: hidden ? silent : process.stdout, terminal: hidden })
+  const answer = await lines.question("")
+  lines.close()
+  return answer
+}
+
+Zenon.setChainID(Number(chain))
+Zenon.setNetworkID(Number(chain))
+const zenon = Zenon.getInstance()
+await zenon.initialize(url)
+const frontier = await zenon.ledger.getFrontierMomentum()
+if (frontier.chainIdentifier !== Number(chain)) stop(`the node is on chain ${frontier.chainIdentifier}, not ${chain}; nothing was sent`)
+const { nextFusionPrice } = (await zenon.ledger.getMomentumHeaders(frontier.height, 1)).list[0]
+if (nextFusionPrice > 1000) stop(`plasma costs more than usual now (nextFusionPrice ${nextFusionPrice}); nothing was sent, try again when it is back at 1000`)
+
+const password = await ask(`Password of ${file}: `, true)
+const store = await KeyFile.setPassword(password)
+  .decrypt(JSON.parse(await readFile(file, "utf8")))
+  .catch((e) => stop(`\nthe key file did not open with this password: ${e.message}`))
+const key = store.getKeyPair(Number(index))
+const question = `\n${[call, ...args].join(" ")}\nfrom ${key.address}, momentum ${frontier.height} of chain ${chain}. Type yes to send: `
+if ((await ask(question)) !== "yes") stop("nothing was sent")
+
+const block = await zenon.prepareBlock(calls[call](zenon), key)
+console.log(`sending ${block.hash}`)
+await zenon.ledger.publishRawTransaction(block).catch((e) => {
+  // Without a reply the node may hold the block all the same.
+  if (!e.outcomeUnknown) stop(`the node refused it: ${e.message}`)
+})
+for (const end = Date.now() + 600_000; Date.now() < end; ) {
+  const sent = await zenon.ledger.getAccountBlockByHash(block.hash).catch(() => null)
+  const answer = sent?.pairedAccountBlock?.data.at(-1)
+  // A contract's receive ends in 1 when it carried the call out, and in 2 when it refused it.
+  if (answer !== undefined) {
+    console.log(answer === 1 ? "accepted" : "refused")
+    process.exit(answer === 1 ? 0 : 1)
+  }
+  await new Promise((resolve) => setTimeout(resolve, 5000))
+}
+stop("no answer after 10 minutes. Do not send it again: the block may still wait. ledger.getAccountBlockByHash finds it once a momentum holds it, and ledger.getUnconfirmedBlocksByAddress before that")
+```
 
 ## C. Parameters
 
@@ -319,21 +390,31 @@ Also recorded here:
 
 - **Call or command**: the executor-replacement and crash-recovery flows of F.9 (`npm run flow:executor-replacement`, `npm run flow:crash-recovery`), which drive the devnet only. On testnet, the rollback of B.7 replaces the executor, and a crashed executor is started again on the same `storagePath`.
 - **Expected**: both flows end with `PASS`.
-- **Check**: the flow output, and `scripts/devnet.sh status` afterwards. On testnet, D.2's `zeno_getHead` from a gateway beside the executor returns `OK` at Settlement's last batch. The log line of D.1 comes before an executor has caught up, so it does not show that.
+- **Check**: the flow output, and `scripts/devnet.sh status` afterwards. On testnet, the executor runs and its log says nothing of `HALTED` or `CONFIG_ERROR` since the start, D.2's `zeno_getHead` from a gateway beside it returns `OK`, and the next batch of its turn names its pillar as `executorPillar` in `getBatch`. The log line of D.1 is not enough, because it comes before an executor has caught up. Nor is `OK` alone: it says that the executor has rebuilt every accepted batch, and stays when the executor stops until another batch is accepted.
 - **Rollback or pause**: none.
 - **Devnet**: `run`
 
 ### D.4 Add another pillar's executor
 
-- **Call or command**: any active pillar may register an executor at any time, without the administrator (B.7), and no call removes a member again (Phase 2 SPEC §16.2). In each fee epoch, 8,640 momentums, one member submits the domain's batches (Phase 2 SPEC §6.3). While that member does not run, or has not caught up, the first input of its turn waits for the fallback delay `T` (C.11), 180 momentums or about half an hour. So the operator of the new executor registers last:
+- **Call or command**: any active pillar may register an executor, without the administrator (B.7), and no call removes a member again (Phase 2 SPEC §16.2). In each fee epoch, 8,640 momentums, one member submits the domain's batches (Phase 2 SPEC §6.2). While that member does not run, or has not caught up, an input of its turn waits for the fallback delay `T` (C.11), 180 momentums or about half an hour. So the operator of the new executor registers last, and not before `getPeripheryConfig` returns the values of B.10: until then no other member may step in, and the domain would stand still for the rest of the epoch.
   1. Set up a node as in D.1, with `StateTreeArchive = true` from its first start, and let it sync.
-  2. Start the executor with the fields of D.1: the operator's own `executorAddress`, `pillarName` and key, and the same `networkName` as the other executors. It follows the domain without a registration, rebuilds every accepted batch and sends nothing.
-  3. Start a gateway beside it, with `source` `LOCAL` (D.2). Wait until its `zeno_getHead` returns `OK` and a `latest.batchId` one below the `inputCursor.nextBatchId` that `getDomainInfo` returns.
-  4. Fuse QSR for the executor's address, as in B.4 but from any account, then send `RegisterExecutor(<executor address>)` from the pillar's block-producing address (B.7). It applies at once and can move the turn to the new member in the running epoch.
+  2. Start the executor with the fields of D.1: the operator's own `executorAddress`, `pillarName` and key, and the same `networkName` as the other executors. It follows the domain without a registration, rebuilds every accepted batch and submits none.
+  3. Start a gateway beside it, with `source` `LOCAL` (D.2). Wait until its `zeno_getHead` returns `OK` and a `latest.batchId` one below the `inputCursor.nextBatchId` that `getDomainInfo` returns. A domain without a batch has nothing to compare. Then check that the executor still runs and that its log says nothing of `HALTED` or `CONFIG_ERROR`.
+  4. Fuse QSR for the executor's address and for the pillar's block-producing address, as in B.4 but from any account. Then send `RegisterExecutor(<executor address>)` from the block-producing address (B.7), with the script after B.11. It applies at once and can move the turn to the new member in the running epoch.
 - **Expected**: the members take turns by epoch, and each executor follows the batches of the others.
-- **Check**: `getExecutorSet` lists the new member as `ACTIVE` and not `timedOut`. In its epochs `getBatch` names its pillar as `executorPillar`. In the others its log says `is not the primary … and the fallback is not open` when a batch is due.
-- **Rollback or pause**: none, since no call removes a member. When another executor submits in the fallback after the member has held its turn for `T`, the member is marked `timedOut` and left out for the rest of that epoch and the whole next one (go-zenon `vm/embedded/definition/settlement.go:1820-1824`). After that it gets a turn again, and if it still does not run, the wait comes back. So keep the executor running, or register the address of one that runs for the same pillar (B.7). A wrong executor is stopped as in B.7.
+- **Check**: `getExecutorSet` lists the new member with `status` 0, which is `ACTIVE`, and not `timedOut`. In its epochs `getBatch` names its pillar as `executorPillar`. In the others its log says `is not the primary … and the fallback is not open` when a batch is due.
+- **Rollback or pause**: none, since no call removes a member. When another executor submits in the fallback after the member has held its turn for `T`, the member is marked `timedOut` and left out for the rest of that epoch and the whole next one. Then it gets a turn again, and if it still does not run, the wait comes back. During the first 8,640 momentums after the domain's registration, or after its return from `PAUSED` (B.11), nobody is marked, and every batch of such a turn waits (go-zenon `vm/embedded/implementation/settlement.go:989-991`). So keep the executor running, or register the address of one that runs for the same pillar: it applies at once, and the old address can submit nothing from then on. That also stops a wrong executor. If its batches are in doubt, ask the administrator to pause first (B.7).
 - **Devnet**: `not run on devnet`
+
+### D.5 Collect an executor's fees
+
+- **Call or command**: `CollectReward()` from the pillar's reward address, `withdrawAddress` in `embedded.pillar.getAll`, with the script after B.11, since the console has no form for it. The fees of a batch go to the pillar that submitted it. Settlement settles them by fee epoch, with the first `Update` after the epoch has ended and its last batch is final, up to about a day after the epoch. It burns 30% and credits the rest to the reward address that the pillar has at that moment (go-zenon `vm/constants/settlement.go:31`, `vm/embedded/implementation/settlement.go:1064-1146`). After a change of that address, collect the earlier credit from the old one. A pillar that is no longer active by then gets nothing.
+
+  The pillars send `Update` by themselves, but only with fused QSR on their block-producing address: 25 to 35 for each of the six contracts they update, and more while `nextFusionPrice` is up (go-zenon `pillar/worker_updater.go:113-125`). If no pillar has it and nobody else sends `Update`, no fees are settled, and no pillar, stake or sentinel rewards either. A pillar without it logs `failed to update embedded-contract` with `not enough plasma on account`.
+- **Expected**: Settlement sends the credited ZNN to the reward address, which receives it like any transfer. With nothing credited it refuses the call.
+- **Check**: in `getFeeInfo`, `totalFeesCredited` grows when an epoch settles, and `totalRewardsCollected` by the amount collected. No read returns the credit of one address.
+- **Rollback or pause**: none. A global `PAUSE_RELAY` holds both back while it is in force (A.4).
+- **Devnet**: `run by F.9`
 
 ## E. Vault deployment
 
@@ -572,6 +653,8 @@ Sixth network, for the steps that wait a testnet's day: built like the fifth, wi
 | E.2, E.3, F.1 and F.4 from the console, with a stand-in for the wallet | pass up to Submitted (`latest`), every receipt Verified. The contract page showed both code hashes of `vault.hashes.json` |
 | D.4, with pillar dev2, a node of its own that synced from genesis, and `confirmationDepth` 10 | the executor followed all 15 batches before it was registered, and logged `ready at momentum height 0` before the first of them. Registered in 18,795, it had the turn at once, and the next two inputs were in its batches 12 momentums after their receipt |
 | The same executor stopped in its own turn | an input waited 190 momentums, then dev1's executor submitted it in the fallback and dev2 was marked `timedOut`. The next input took 12 again. The gateway beside the stopped executor said `SYNCING`. Started again, the executor followed the missed batches within seconds |
+| D.5 | the fees of fee epoch 1, 0.53353 ZNN, were settled within 100 momentums after its last batch was final: 30% burned, 70% credited. `CollectReward` from dev1's reward address paid out the whole credit. It was refused from another address, and a second time |
+| The script after B.11 | `fuse` from the administrator and `register-executor` with the key file of a pillar's node accepted; `collect-reward` refused without a credit. It sent nothing with a wrong password, another chain id or any answer but `yes` |
 | `MinPeers` left at its default of 8, with at most three peers | a new node stayed at height 1, and a pillar kept up with the chain but produced nothing. Both went on once `MinPeers` was lowered |
 
 Not covered: a long chain, where a tree takes hours to build; a firewall, since the fourth network changed ports instead; and operators on separate machines.
