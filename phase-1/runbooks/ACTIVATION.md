@@ -1,6 +1,6 @@
 # Phase 1 activation runbook
 
-**Status: draft.** Every devnet step was run on the local devnet of zeno-devnet. The runs are recorded in "Devnet run record" at the end. On release 0.1.1 the devnet ran B.1 to B.10, D.1, D.3 and the flows of F.9. The other devnet steps last ran on earlier commits, some of them in an earlier form, and their text now follows the code of the release. C.11 is new, and the steps marked `not run on devnet` have never run there. A.1 was rehearsed on five separate local networks whose genesis leaves out its four sporks, the last of them set up like a testnet, with parts of A.2, A.4, B and D.
+**Status: draft.** Every devnet step was run on the local devnet of zeno-devnet. The runs are recorded in "Devnet run record" at the end. On release 0.1.1 the devnet ran B.1 to B.10, D.1, D.3 and the flows of F.9. The other devnet steps last ran on earlier commits, some of them in an earlier form, and their text now follows the code of the release. C.11 is new, and the steps marked `not run on devnet` have never run there. A.1 was rehearsed on five separate local networks whose genesis leaves out its four sporks, the last of them set up like a testnet, with parts of A.2, A.4, B and D. A sixth network ran what waits a testnet's day: the second sends of B.9 and B.10, and the flows up to a paid withdrawal.
 
 Testnet activation is a later ticket. This runbook is its input, and it is not part of Ticket E2-27.
 
@@ -27,7 +27,7 @@ The Devnet markers:
 - `devnet only`: a public network skips the step (the devnet's genesis, bring-up and wipe, the scripted flows, the vault-testhook deploy and its call, stopping the executor and relaying by hand).
 - `not run on devnet`: a public-network step, written out but not run there.
 
-**Calls that wait a delay are sent twice.** They are `SetAssetConfig`, `SetPeripheryConfig`, `SetDomainConfig`, `SetApprovedDAModes` and a `RegisterDomain` that changes `runtimeConfig`. The first send only records the change, and `embedded.settlement.getTimeChallengesInfo` then lists it with its `dueHeight` and `expiresAtHeight`. The same call, sent again once the delay has passed and at most 8,640 momentums later, applies it; a later send starts over (go-zenon `vm/embedded/implementation/settlement.go:203-237`). One send alone changes nothing. While a `PAUSE_SUBMIT` or `PAUSE_RELAY` that covers the call is in force, the second send is refused, and the delay then counts from the end of the pause. A global pause covers every call, a pause of a domain only the calls for that domain, and the status `PAUSED` none. `SoftDelay` below is 8,640 momentums on testnet and 6 on the devnet build.
+**Calls that wait a delay are sent twice.** They are `SetAssetConfig`, `SetPeripheryConfig`, `SetDomainConfig`, `SetApprovedDAModes` and a `RegisterDomain` that changes `runtimeConfig`. The first send only records the change, and `embedded.settlement.getTimeChallengesInfo` then lists it with its `dueHeight` and `expiresAtHeight`. The same call, sent again once the delay has passed and at most 8,640 momentums later, applies it; a later send starts over, and so does one with any other value (go-zenon `vm/embedded/implementation/settlement.go:203-237`). One send alone changes nothing. Write down the exact values of the first send: the chain keeps only their hash, and the console fills them in again only in the browser that sent them. While a `PAUSE_SUBMIT` or `PAUSE_RELAY` that covers the call is in force, the second send is refused, and the delay then counts from the end of the pause. A global pause covers every call, a pause of a domain only the calls for that domain, and the status `PAUSED` none. `SoftDelay` below is 8,640 momentums on testnet and 6 on the devnet build.
 
 A rollback step carries its own marker. It is `run` only when a flow or the console run exercises it, and otherwise `not run on devnet`.
 
@@ -511,7 +511,7 @@ The latest pass ran on 2026-12-22 and 2026-12-23, the closing devnet run of Tick
 
 ### 2026-12-24 rehearsal of the activation
 
-This is not a pass of the devnet. It ran the spork activation on five local networks at go-zenon 1622f43, without Docker, with the devnet's three pillars. The first four are built with `-tags devnet`. Their genesis is the devnet's without `dynamic-plasma`, `merkle-state-root`, `embedded-refund` and `offchain-execution`, so all of them started with version 1 momentums. The second to fourth began as copies of the first, taken when its pillars changed to the new release. The release of A.1 was a second build whose `spork.go` holds the four real ids. The devnet genesis names the producer address of pillar dev1 as `SporkAddress`, and on the first four networks that account sent every spork call.
+This is not a pass of the devnet. It ran the spork activation on five local networks at go-zenon 1622f43, without Docker, with the devnet's three pillars, and the steps that wait a day on a sixth. The first four are built with `-tags devnet`. Their genesis is the devnet's without `dynamic-plasma`, `merkle-state-root`, `embedded-refund` and `offchain-execution`, so all of them started with version 1 momentums. The second to fourth began as copies of the first, taken when its pillars changed to the new release. The release of A.1 was a second build whose `spork.go` holds the four real ids. The devnet genesis names the producer address of pillar dev1 as `SporkAddress`, and on the first four networks that account sent every spork call.
 
 First network, in the order of A.1, with a fourth node that produces no momentums:
 
@@ -541,13 +541,26 @@ Fifth network, set up like a testnet: chain id 73404, a genesis time of that day
 | A.1 | pass: four `CreateSpork` after 100 QSR were fused for the `SporkAddress` (the first one still needed proof of work, since the fusion had only just been confirmed); enforced at 33, 41, 49 and 50 |
 | A.2 | `go version -m` shows no `-tags`, and `znnd version` prints the commit. With an entry for chain 73404 in its table, the console opened the Admin area for the administrator, and refused a withdrawal delay of 30 with the bounds 8,640 to 120,960 |
 | B.3 to B.7 | pass; B.6 from the console's form, with 8,640 and 17,280 |
-| B.9, B.10 | first sends only: `getTimeChallengesInfo` lists them as due 8,640 momentums later. Until then a ZNN deposit came back, and a deposit of a token issued by a user was accepted and entered batch 0 |
+| B.9, B.10 | first sends only, the second ones ran on the sixth network: `getTimeChallengesInfo` lists them as due 8,640 momentums later. Until then a ZNN deposit came back, and a deposit of a token issued by a user was accepted and entered batch 0 |
 | D.1, D.2 | pass: `ready at momentum height`, `zeno_getHead` `OK`, `zeno_chainInfo` with `networkName` `testnet` |
 | A.4 | the two global pauses only, sent with the SDK: in force at once, ending after 60,480 momentums, and a deposit came back |
 
 On the first network, an executor with an empty directory and `networkName` `testnet` halted at batch 0, which holds a deploy, while one with `devnet` rebuilt all 18 batches. A gateway with `testnet` there answered `OK`.
 
-Not covered: a long chain, where a tree takes hours to build; the second sends of B.9 and B.10 a day later, and with them a deploy; the default `MinPeers`, since the devnet's nodes use 0 and 1; a firewall, since the fourth network changed ports instead; and nodes of more than one operator.
+Sixth network, for the steps that wait a testnet's day: built like the fifth, with the four sporks enforced from genesis and one more change to the node, a block time of 1 second instead of 10 (go-zenon `vm/constants/consensus.go`). Every delay is a number of momentums and stayed the testnet's, so 8,640 momentums passed in 2 h 24 min.
+
+| Step | Result |
+|---|---|
+| B.3 to B.7 | pass, with 8,640 and 17,280 in B.6 |
+| B.9, B.10, domain 1 | first sends in momentums 868 and 870, due at 9,507 and 9,509, second sends in 9,514 and 9,516: applied, and gone from `getTimeChallengesInfo` |
+| B.9 for a second domain, which was paused for inputs after the first send, from 907 to 1,040 | refused when repeated before the pause and again during it. The due height moved to 9,680, 8,640 after the end of the pause. The second send, from the console's form at about 9,830, applied it |
+| A first send, then one with another limit | the second one replaced the first, and the wait started over |
+| A second send after its last height, 18,320 | sent in 18,338 with the values of the first send: accepted, but nothing changed, and the list showed a new start, due at 26,977 |
+| F.9, three of the scripted flows | pass: each deployed a vault right after the second sends. The deposit, the refund and the withdrawal reached `latest` within a minute, and `finalized` 8,640 momentums after their batches. The two payments were sent within 5 momentums of finality, and `totalReleased` rose by their exact sum, 1.9 ZNN |
+| E.2, E.3, F.1 and F.4 from the console, with a stand-in for the wallet | pass up to Submitted (`latest`), every receipt Verified. The contract page showed both code hashes of `vault.hashes.json` |
+| `MinPeers` left at its default of 8, with at most three peers | a new node stayed at height 1, and a pillar kept up with the chain but produced nothing. Both went on once `MinPeers` was lowered |
+
+Not covered: a long chain, where a tree takes hours to build; a firewall, since the fourth network changed ports instead; and nodes of more than one operator.
 
 ### 2026-12-23 pass
 
