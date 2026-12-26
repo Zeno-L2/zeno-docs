@@ -1,14 +1,15 @@
 # R14 — Does wasmi admit and run what the Go runtime admits?
 
-**Status:** Desk half decided 2026-11-18, from spike E02-04: the five decisions below. Question 4 measured 2026-12-02 (§ 6). Question 3 is read and its port is open (§ 7). Question 5 and the guest build of question 6 need SP1 and remain open.
+**Status:** Desk half decided 2026-11-18, from spike E02-04: the five decisions below. Question 4 measured 2026-12-02 (§ 6) and its stack vectors 2026-12-26 (§ 3). Question 3 ported 2026-12-26 and measured outside the bench repository (§ 7). Question 5 and the guest build of question 6 need SP1 and remain open, and so do two caps at deployment (§ 2). wasmi 2.0.1, the version this record pinned first, was yanked on 2026-11-19, so § 1 names 2.0.6.
 **Spec:** `../../phase-2/SPEC.md` Part C §C.1, §C.7, §C.8; `../../phase-2/EXECUTOR.md` §3
-**Read and run for this record:** zeno-executor `feature/phase-2` at `176ef66` (`plugins/wasm/internal/module`, `plugins/wasm/internal/engine/compile.go`, `plugins/wasm/deploy.go`, `plugins/wasm/limits.go`); wazero v1.8.2 (the version `go.mod` pins, same `go.sum` hash); wasmi 2.0.1 and wasmparser 0.228.0 from crates.io; `zeno-proving-bench/programs/wasm` (the R2 harness) and `vectors/prepared-v1.json`; `wasm-vm/execution-conformance-v1.json`. Both engines ran natively on x86-64 Linux. Nothing here ran in SP1. § 6 and § 7 read and ran zeno-executor `feature/phase-2` at `e739063`.
+**Read and run for this record:** zeno-executor `feature/phase-2` at `176ef66` (`plugins/wasm/internal/module`, `plugins/wasm/internal/engine/compile.go`, `plugins/wasm/deploy.go`, `plugins/wasm/limits.go`); wazero v1.8.2 (the version `go.mod` pins, same `go.sum` hash); wasmi 2.0.1 and wasmparser 0.228.0 from crates.io; `zeno-proving-bench/programs/wasm` (the R2 harness) and `vectors/prepared-v1.json`; `wasm-vm/execution-conformance-v1.json`. Both engines ran natively on x86-64 Linux. Nothing here ran in SP1. § 6 and § 7 read and ran zeno-executor `feature/phase-2` at `e739063`. The 2026-12-26 measurements ran zeno-executor `f229340`, release 0.1.1, with wasmi 2.0.6 on arm64 macOS and x86-64 Linux.
 
 ## Summary
 
-- **Version.** Pin wasmi `=2.0.1`. crates.io lists 2.0.0, the version R2 measured, as yanked. The R2 harness builds unchanged against 2.0.1 and reproduces the Go outcome on 169 of 169 runs, with and without wasmi's `std` feature.
+- **Version.** Pin wasmi `=2.0.6`. crates.io lists 2.0.0, the version R2 measured, 2.0.1 and 2.0.2 as yanked. The R2 harness built unchanged against 2.0.1 and reproduced the Go outcome on 169 of 169 runs, with and without wasmi's `std` feature. 2.0.6 gives the outcome of the Go engine on all 179 `call` vectors that reach it.
 - **Validation.** Port Zeno's own structural validator and use wasmi's built-in validator for type checking, the same split the Go pipeline has with wazero. Over 1 511 780 mutated conformance modules the two pipelines accept the same set, with one exception.
-- **Four differences.** The Go pipeline deploys four kinds of module that wasmi rejects: a memory-access alignment above the natural one, a function type with more than 1 000 parameters, an export name longer than 100 000 bytes, and a function whose frame exceeds wasmi's 16-bit slot index. No module was found that Go rejects and wasmi accepts. Four deploy rules close them.
+- **Four differences.** The Go pipeline deploys four kinds of module that wasmi rejects: a memory-access alignment above the natural one, a function type with more than 1 000 parameters, an export name longer than 100 000 bytes, and a function whose frame exceeds wasmi's 16-bit slot index. Four deploy rules close them.
+- **Three more (2026-12-26).** Go deploys and wasmi rejects a `br_table` with more than 131 072 targets, and a module whose exports add up to too many parameters. These two are open and need deploy rules. The other way, Go rejects and wasmi accepts a `br_table` in unreachable code whose labels have different types. Core 1.0 forbids it, so the Rust pipeline checks it itself (§ 2).
 - **Stack limits.** wasmi's default value stack is 1 000 000 bytes, 125 000 slots, against a `MaxOperandStackValues` of 2²⁰ slots. Left at the default, the engine decides outcomes. Both stack limits are set explicitly, above the injected bounds.
 - **Guest.** wasmi 2.0.1 compiles and passes the 169 runs without `std`. It needs an allocator and nothing else: no clock, no random source. The build for the SP1 target is not confirmed.
 
@@ -25,6 +26,8 @@
 | `memory.grow` past the declared maximum bypassed the `ResourceLimiter` (#2084) | None in consensus: the injected memory-growth limiter decides. The store limit is a second line. |
 
 The other miscompilation fix (#2088) needs a block with parameters, which the multi-value proposal adds and the configuration turns off.
+
+**2.0.1 is yanked (2026-12-26).** It was yanked on 2026-11-19 and 2.0.2 on 2026-11-24, so a new workspace can no longer resolve `=2.0.1`. 2.0.6, published on 2026-12-11, is the newest version. By their release notes, the miscompilations fixed in 2.0.2 (#2106, #2108, #2109) need a branch that carries several values or a block with parameters, and the vulnerability fixed in 2.0.3 (GHSA-qrr7-2g7f-r9rg) needs `simd`. The configuration below turns all of these off. 2.0.6 translates `br_if` and `if` on a zero test in a new way (#2026), which Core 1.0 integer code does reach, so the new version was run and not only read about: the deployment pipeline of § 2 with the port of § 7, and 20 368 calls on both engines (§ 6). The notes of 2.0.4 and 2.0.5 name nothing that changes the result of a Core 1.0 integer module. The `Config` below builds unchanged on 2.0.6.
 
 **Crate features.** `default-features = false`, then `validate`, `portable-dispatch`, `indirect-dispatch`, `prefer-btree-collections`. The worker adds `std`; the guest does not.
 
@@ -86,6 +89,32 @@ Two limits that look like differences are not. wasmparser 0.228.0 declares a 128
 
 **Limit of the evidence.** The mutants are byte replacements around 195 real modules. They exercise the type checkers on altered real code and say nothing about constructs no vector uses. The harness is kept so the build can run it until the Go STF retires.
 
+**Two more modules that Go deploys and wasmi rejects (2026-12-26).** Both are limits of wasmparser 0.228.0 that no cap of §C.7 covers. They were found by setting each of its limits, and each error of wasmi's translator, against those caps.
+
+| Module | Smallest one found | Limit |
+|---|---|---|
+| A `br_table` with more than 131 072 targets | 131 139 bytes | `MAX_WASM_BR_TABLE_SIZE` |
+| Imports and exports that add up to 999 999 or more, where a function counts 2 plus its parameters and results, and anything else 1. The two exports of the instrumenter count too | 6 938 bytes: one function with 1 000 parameters under 997 names | `MAX_WASM_TYPE_SIZE` |
+
+wasmi has no setting for either, so a check in Rust cannot help. Two caps like those of decision 3 would close them, for example 65 536 targets for one `br_table`, and 512 exports: 512 functions with 1 000 parameters and a result each add up to 513 536.
+
+**One difference the other way (2026-12-26).** Generated modules, which use what no vector uses, show a module that Go rejects and wasmi accepts:
+
+```text
+block (result i32)
+  block (result i64)
+    unreachable
+    br_table 0 1
+  end
+  i32.wrap_i64
+end
+i64.extend_i32_s
+```
+
+The two labels have the types `i64` and `i32`. Core 1.0 gives all labels of a `br_table` one type, and wazero checks that as long as the reference-types feature is off. wasmparser 0.228.0 knows only the later rule, under which an operand of unreachable code fits every label, and no setting of it or of wasmi brings the older rule back. Such a module is `VALIDATION_FAILED` today, and would deploy in Rust.
+
+Of 500 000 generated modules whose unreachable code uses operands of unknown type, wasmi accepts every one. The Go pipeline rejects 165 463 of them, and these are exactly the ones that break this rule: with the check added to the port of § 7, the two pipelines agree on all 500 000.
+
 ### 3. Stack limits (question 4, engine part)
 
 wazero v1.8.2's interpreter stops at 2 000 call frames and has no value-stack limit. wasmi has both, and both report `StackOverflow`.
@@ -102,6 +131,8 @@ Measured on wasmi 2.0.1 with recursive modules, `f(n)` calling `f(n-1)`, with `L
 | Bytes needed for 512 frames of 2 001 slots | 8 204 120 |
 
 So at the default, a call that holds between 125 000 and 2²⁰ slots succeeds in Go and overflows in wasmi. With `set_max_stack_height` at twice the injected bound and `set_max_recursion_depth` at twice `MaxStackDepth`, the injected checks fire first provided wasmi's frame for a function is never more than twice the frame the instrumenter counts. The eight shapes show equality. The stack-bomb vector of E01-16 is the test: it reaches `MaxOperandStackValues` exactly and must succeed in Rust.
+
+Measured on wasmi 2.0.6 with the instrumented modules of the port (2026-12-26): `CV-STACK-1`, whose live frames fill `MaxOperandStackValues` exactly, returns with the value and the gas of the Go engine, and `CV-STACK-2`, one slot above, faults with the same gas.
 
 The helper functions the instrumenter adds run one frame above the contract's deepest frame, so the engine's depth limit must exceed `MaxStackDepth` by at least one.
 
@@ -145,9 +176,11 @@ Both engines ran the same raw modules natively: wazero under the executor's conf
 - **`memory.grow` at the limit is decided by the declared maximum.** The instrumenter rewrites every memory section to a maximum of `min(declared, MaxMemoryPages)` (`instrument.go:253`), so an instrumented module declares at most 64 pages and both engines honour that. Without the store limit, 393 of 1 286 grow calls on the raw modules differ, every one on a module with no maximum or a maximum above 64. On an instrumented module the store limit decides nothing, as § 1 states.
 - **Segment bounds are the validator's.** wasmi checks data and element segment bounds at instantiation. wazero rejects an element segment that does not fit at compilation and a data segment at instantiation. The Go validator checks both at deployment, and `CV-FIT-DATA-1` and `CV-FIT-ELEM-1` pin them. In Rust the two ported checks are the only thing that rejects such a module at deployment.
 
-Not covered here: host calls and whole instrumented modules, which the 169 runs of § 1 cover, and the stack-bomb vector in Rust, which waits for the port of § 7. Half of the random calls trap in both engines, so about 292 000 programs were compared to a returned value.
+Not covered by this table: host calls and whole instrumented modules, which the 169 runs of § 1 cover. Half of the random calls trap in both engines, so about 292 000 programs were compared to a returned value.
 
-### 7. Instrumentation (question 3: read, not ported)
+**Whole instrumented modules on 2.0.6 (2026-12-26).** The checks of § 7 also run `run` on both engines and compare the kind of outcome, the value, the abort code, the gas, the number of keys paid for, the result and the revert data. All 179 `call` vectors that reach the engine agree, host calls included, and so do 20 189 calls of the vectors' modules and of generated ones, 5 262 of which return a value. The 1 092 776 calls of the table above were not repeated on 2.0.6.
+
+### 7. Instrumentation (question 3)
 
 `Instrument` (`plugins/wasm/internal/module/instrument.go`) splices the module and does not re-encode it. Byte parity rests on this list:
 
@@ -165,15 +198,28 @@ The port needs four things beside the splicer: the opcode classifier (`binary.go
 
 The proof of parity extends `wasm-diff`: the Go pipeline and the Rust port each print the `SHA3-256` of every instrumented mutant, and the two lists are compared over every mutant the pipeline deploys, beside every `CodeHash` in the vectors.
 
+**Ported (2026-12-26).** [zeno-wasm-instrument](https://github.com/edgepillar/zeno-wasm-instrument) holds the port, of `module.Validate` too: about 1 400 lines, `no_std`, no dependency. Against zeno-executor `f229340`, with wasmi 2.0.6 as its engine:
+
+| Compared | Modules | Differences |
+|---|---|---|
+| The `CodeHash` of every module in `execution-conformance-v1.json`, or its refusal | 233, of which 189 get a `CodeHash` | 0 |
+| The outcome of the pipeline on generated modules and on one- to three-byte mutants of both sets: the `CodeHash`, or the reason for the refusal | 1 520 233, of which 204 258 are deployed | 0 |
+| The same on hand-built modules at the edge of each rule and on the 500 000 of § 2 | 504 347, of which 335 735 are deployed | 0 |
+| `frameSlots` against the operand stack height of wasmparser's validator | every function of the deployed vector modules and of 4 000 generated ones | 0 |
+
+The generated modules hold what byte replacement cannot build: nested blocks with and without a result, branch tables, calls, code after a divergence, and counts and indices on both sides of the one-byte LEB128 limit.
+
 ## Decisions
 
-1. **Pin wasmi `=2.0.1`** with the features and `Config` of § 1, in the worker and the guest.
-2. **Validation is a port of `module.Validate` plus wasmi's validator.** No type checker of Zeno's own.
+1. **Pin wasmi `=2.0.6`** with the features and `Config` of § 1, in the worker and the guest. The first pin, `=2.0.1`, is yanked.
+2. **Validation is a port of `module.Validate` plus wasmi's validator.** No type checker of Zeno's own. One rule of types is added: the labels of a `br_table` have one type (§ 2).
 3. **Four deploy rules**, in §C.7 and §C.8, built in the Go validator by E01-16 (items 8a and 15a) and pinned by vectors (E01-21 item 2j):
    - a load or store whose alignment exceeds its access width is `VALIDATION_FAILED`;
    - `MaxTypeParams` = 1 000: the parameter count of each declared function type. `MaxLocalsPerFunction` stays 8 192 for parameters plus locals;
    - `MaxExportNameLength` = 256 bytes;
    - `MaxFrameSlots` = 32 768: parameters, locals and maximum operand height of one function, as E01-16 run 2 computes a frame.
+
+   Two more caps are proposed and not decided: the targets of one `br_table`, and the exports of a module (§ 2).
 4. **Engine stack limits are derived from the injected bounds**: recursion depth `2 × MaxStackDepth`, value stack `2 × 8 × MaxOperandStackValues` bytes. E02-04's acceptance gains the E01-16 stack-bomb vector succeeding in Rust.
 5. **The differential harness stays in the build.** E02-04 run 1 runs `wasm-diff` against the Rust validator once it exists, until the Go STF retires.
 
@@ -181,19 +227,20 @@ The proof of parity extends `wasm-diff`: the Go pipeline and the Rust port each 
 
 | Question | Open part | Needs |
 |---|---|---|
-| 3 — instrumentation parity | The port, every `CodeHash`, and equal hashes on every mutant `wasm-diff` deploys (§ 7) | Nothing: the instrumenter has not changed since E01-16 |
-| 4 — semantics parity | The stack-bomb vector in Rust (§ 6 measured the rest) | The port of question 3 |
-| 5 — compilation cost | Cycles for 16, 64, 128 and 256 KiB modules, eager and lazy, on wasmi 2.0.1; R2 §2's compile figure again on 2.0.1 | The bench machine: SP1's toolchain cannot be fetched where § 6 ran |
+| 2 — validation | The two caps of § 2 for modules that Go deploys and wasmi rejects | A decision, then the rules in Go and a vector for each |
+| 3 — instrumentation parity | Equal hashes on every mutant `wasm-diff` deploys, with the port of § 7 in place of the bare wasmi compile | The bench repository |
+| 4 — semantics parity | The calls of the table in § 6 again on 2.0.6 | The bench repository |
+| 5 — compilation cost | Cycles for 16, 64, 128 and 256 KiB modules, eager and lazy, on wasmi 2.0.6; R2 §2's compile figure again on 2.0.6 | The bench machine: SP1's toolchain cannot be fetched where § 6 ran |
 | 6 — guest | The build without `std` for the SP1 target; peak guest memory over a batch | The bench machine |
 
 ## Reproduce
 
-`zeno-proving-bench/wasm-diff`: `./run.sh` for the mutation differential, `./probes/run.sh` for the limits and the stack measurements, `./semantics/run.sh` for § 6. `zeno-proving-bench/programs/wasm/examples/native.rs` for the 169 runs.
+`zeno-proving-bench/wasm-diff`: `./run.sh` for the mutation differential, `./probes/run.sh` for the limits and the stack measurements, `./semantics/run.sh` for § 6. `zeno-proving-bench/programs/wasm/examples/native.rs` for the 169 runs. [zeno-wasm-instrument](https://github.com/edgepillar/zeno-wasm-instrument): `cargo test --release` and `./check.sh` for the 2026-12-26 measurements.
 
 ## Sources
 
-- wasmi 2.0.1 release notes: <https://github.com/wasmi-labs/wasmi/releases/tag/v2.0.1>
-- wasmi crate features and versions: <https://docs.rs/crate/wasmi/latest/features>; crates.io version list (2.0.0 yanked, 2.0.1 published 2026-11-17)
+- wasmi release notes, 2.0.1 to 2.0.6: <https://github.com/wasmi-labs/wasmi/releases>; GHSA-qrr7-2g7f-r9rg: <https://github.com/wasmi-labs/wasmi/security/advisories/GHSA-qrr7-2g7f-r9rg>
+- wasmi crate features and versions: <https://docs.rs/crate/wasmi/latest/features>; crates.io version list (2.0.0, 2.0.1 and 2.0.2 yanked, 2.0.6 published 2026-12-11)
 - wasmi `Config`: <https://docs.rs/wasmi/latest/wasmi/struct.Config.html>; stack defaults in `src/engine/limits/stack.rs` of the 2.0.1 crate
 - wasmi 2.0 dispatch modes and 64-bit cells: <https://wasmi-labs.github.io/blog/posts/wasmi-v2.0/>
 - wasmparser 0.228.0 `src/limits.rs`; wazero v1.8.2 `internal/wasm/func_validation.go` and `internal/engine/interpreter/interpreter.go`
