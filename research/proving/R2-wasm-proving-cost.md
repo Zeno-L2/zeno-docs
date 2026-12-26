@@ -66,7 +66,7 @@ One prover machine serves every domain the executor runs; proofs are sequential 
 One bundled run on the next reference machine, with the same harness and scripts (`zeno-proving-bench/scripts`). Items 1–3 need the `zeno-stf` guest (E03-01); 4–6 do not.
 
 1. The real `zeno-stf` guest over the conformance vectors, including settlement and SMT witness verification, to replace the wasmi proxy figures of §2 and §4 (E03-04 follow-up, E03-06).
-2. The deploy pipeline per byte of bytecode — validation, instrumentation, hashing — and compiling only the functions a call reaches (lazy compilation), eager against lazy on modules of 16, 64, 128 and 256 KiB (E02-04). On wasmi 2.0.1, with §2's compile figure measured again: crates.io lists 2.0.0 as yanked (`R14-wasmi-runtime-configuration.md` §1).
+2. The deploy pipeline per byte of bytecode — validation, instrumentation, hashing — and compiling only the functions a call reaches (lazy compilation), eager against lazy on modules of 16, 64, 128 and 256 KiB (E02-04). On wasmi 2.0.6, with §2's compile figure measured again: crates.io lists 2.0.0 to 2.0.2 as yanked (`R14-wasmi-runtime-configuration.md` §1).
 3. The module size target: 64 KiB deployable and callable at the default `max_input_gas` is decided (SPEC §C.8, 2026-11-12); whether it can rise to 128 KiB.
 4. A batch above 11.1 M sp1_gas with the bounded prover settings, up to the 25 M batch budget, on 8 vCPU / 32 GB.
 5. The PLONK backup wrap and one real PLONK proof verified in Go, on a 64 GB machine (R4).
