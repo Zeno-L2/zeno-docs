@@ -46,14 +46,15 @@ How E works:
 
 | Frame | Direction | Carries |
 |---|---|---|
-| `Hello` | STF → worker | crate revision, guest program key hash, genesis root, anchor root |
+| `Open` | worker → STF | domain, network name, state directory; the first frame, which selects the mode as § 7's does |
+| `Hello` | STF → worker | the answer to `Open`: crate revision, guest program key hash, genesis root, anchor root |
 | `Begin` | worker → STF | `batchId`, `prev_root`, `submitter`, the chain value before the batch |
 | `Input` | worker → STF | the `InputRecord`, the `runtimeConfig` its hash names, and for kind 8 the assembled payload |
 | `L1ReadRequest` / `L1Read` | STF → worker / reply | § 4 below |
 | `Result`, `Witness` × n, `InputEnd` | STF → worker | the `ExecutionResult`, the receipt, each `WitnessEntry` (SPEC §14) |
 | `End` | worker → STF | `lastInputSeq`: inputs applied after it are undone |
 | `BatchResult` | STF → worker | `postStateRoot`, `receiptRoot`, `outboxRoot`, `assetFlowSummary`, `feeTotal`, the chain value after, the `PublicOutputs` bytes, a reference to the witness file |
-| `Accept` | worker → STF | § 6 below |
+| `Accept` / `Accepted` | worker → STF / reply | § 6 below |
 | `Read` / `Value`, `Prove` / `Proofs` | worker → STF / reply | `read(root, path)`, `prove(root, paths)` |
 | `Failed` | STF → worker | a kind and a message; a consistency fault halts the domain |
 
@@ -115,10 +116,12 @@ The STF worker holds one durable root, the **anchor**, and any number of pending
 
 - `Begin{prev_root}` names the anchor or a pending root. Anything else is `Failed{UnknownRoot}`.
 - `End` makes the batch's post-state root a pending root.
-- `Accept{root}` makes a pending root the anchor and writes it durably. Every root not built on it is dropped.
+- `Accept{root}` makes a pending root the anchor and writes it durably. The answer says that it is durable. Every root not built on it is dropped.
 - `Read` and `Prove` name the anchor or a pending root.
 
-That covers every case of `EXECUTOR.md` §4 and §9. Batches built ahead are a chain of pending roots. A superseded chain is dropped when the accepted batch, applied from the anchor, is accepted. After a crash only the anchor exists, and unaccepted batches are cut again, as §9 already states. An accepted batch is final, so no call returns to a root before the anchor.
+That covers every case of `EXECUTOR.md` §4 and §9. Batches built ahead are mostly a chain of pending roots. A superseded chain is dropped when the accepted batch, applied from the anchor, is accepted. After a crash only the anchor exists, and unaccepted batches are cut again, as §9 already states. An accepted batch is final, so no call returns to a root before the anchor.
+
+**A root is a state, not a batch** (added 2026-12-27). Take the anchor R, a batch that writes a new key and leads to S, and a batch that deletes it and leads back to R. A batch on that R is built on S. If the worker keeps one entry per root, R is only the anchor, and `Accept{S}` drops the R that the third batch needs. So it keeps the batches as edges from root to root. A root is held while a run of them leads to it from the anchor, and any run gives the same state.
 
 At `Hello` the domain worker compares the anchor with its own cursor. An anchor behind the cursor is caught up by applying the accepted batches from L1. An anchor ahead of it is a consistency fault. What the anchor and the pending roots ask of the database is E02-05's.
 
