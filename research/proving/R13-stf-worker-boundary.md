@@ -56,6 +56,7 @@ How E works:
 | `BatchResult` | STF → worker | `postStateRoot`, `receiptRoot`, `outboxRoot`, `assetFlowSummary`, `feeTotal`, the chain value after, the `PublicOutputs` bytes, a reference to the witness file |
 | `Accept` / `Accepted` | worker → STF / reply | § 6 below |
 | `Read` / `Value`, `Prove` / `Proofs` | worker → STF / reply | `read(root, path)`, `prove(root, paths)` |
+| `Progress` | STF → worker | nothing; before `Hello` and `Accepted`, after every 8 MiB of state loaded or written |
 | `Failed` | STF → worker | a kind and a message; a consistency fault halts the domain |
 
 The session computes exactly what `apply_batch` over the inputs up to `lastInputSeq` computes. The fee credit to `submitter` (SPEC §9.3) is applied at `End`, so the batch's post-state root is the root in `BatchResult`, not the last input's.
@@ -119,9 +120,15 @@ The STF worker holds one durable root, the **anchor**, and any number of pending
 - `Accept{root}` makes a pending root the anchor and writes it durably. The answer says that it is durable. Every root not built on it is dropped.
 - `Read` and `Prove` name the anchor or a pending root.
 
-That covers every case of `EXECUTOR.md` §4 and §9. Batches built ahead are mostly a chain of pending roots. A superseded chain is dropped when the accepted batch, applied from the anchor, is accepted. After a crash only the anchor exists, and unaccepted batches are cut again, as §9 already states. An accepted batch is final, so no call returns to a root before the anchor.
+That covers every case of `EXECUTOR.md` §4 and §9. Batches built ahead are mostly a chain of pending roots. A superseded chain is dropped when the accepted batch, applied from the anchor, is accepted. After a crash only the anchor exists, and unaccepted batches are applied again (below). An accepted batch is final, so no call returns to a root before the anchor.
 
 **A root is a state, not a batch** (added 2026-12-27). Take the anchor R, a batch that writes a new key and leads to S, and a batch that deletes it and leads back to R. A batch on that R is built on S. If the worker keeps one entry per root, R is only the anchor, and `Accept{S}` drops the R that the third batch needs. So it keeps the batches as edges from root to root. A root is held while a run of them leads to it from the anchor, and any run gives the same state.
+
+**When the anchor moves** (added 2026-12-28). A [prototype](https://github.com/edgepillar/zeno-executor/blob/stf-worker/docs/stf-worker.md) of the Go side found three things the rules above leave open.
+
+- A root does not say which batch it belongs to. The domain worker writes down the batch before it sends `Accept`. After a crash the STF worker is at that batch or at the one before.
+- The anchor cannot go back, and `-rollback-reorg` (`EXECUTOR.md` §9) has to. So the anchor stays `confirmationDepth` momenta behind the cursor, counted from the batch's last input and from its acceptance, which a reorg can take back too.
+- Batches after the anchor are not cut anew after a crash but applied again as they were. One of them may be on its way to Settlement, and if another were in its place, its acceptance would look like a fault of this executor.
 
 At `Hello` the domain worker compares the anchor with its own cursor. An anchor behind the cursor is caught up by applying the accepted batches from L1. An anchor ahead of it is a consistency fault. What the anchor and the pending roots ask of the database is E02-05's.
 
