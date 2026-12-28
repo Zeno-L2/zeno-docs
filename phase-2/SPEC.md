@@ -1805,7 +1805,7 @@ A contract may hold only as much state as has been bought for it with `BuyStorag
 
 Pinned by the WASM domain's `stfSpecHash`; not in `runtimeConfig`. `[NEW · security review H2 / ZR-SPEC-H31]` `MaxOperandStackValues`: the bound on the sum, over live frames, of each frame's parameters, locals and maximum operand height. A frame's maximum operand height is the height of the operand stack of Core 1.0's appendix validation algorithm over the function's body before instrumentation, unreachable code included, and its frame size is that height plus its parameters plus its declared locals. The instrumentation adds a function's frame size at entry and subtracts it at exit, beside `MaxStackDepth`; exceeding the bound is `RUNTIME_FAULT`, checked before the entry charge. The bound is `2^20` slots, an 8 MiB value stack at 8 bytes per slot; `CV-STACK-1` reaches it exactly and `CV-STACK-2` passes it by one slot.
 
-The injected limiters decide every outcome and an engine's own limits decide none. `MaxTypeParams`, `MaxFrameSlots` and `MaxExportNameLength` keep every admitted module inside the implementation limits of the engines that run it. An implementation **MUST** set its engine's call-depth limit above `MaxStackDepth` and its value-stack limit above `MaxOperandStackValues`.
+The injected limiters decide every outcome and an engine's own limits decide none. `MaxTypeParams`, `MaxFrameSlots` and `MaxExportNameLength` keep every admitted module inside the implementation limits of the engines that run it. `[OPEN · E02-04]` Two limits of wasmi are not covered yet: the targets of one `br_table`, and the exports of functions with many parameters (`../research/proving/R14-wasmi-runtime-configuration.md` §2). The current leaning is a cap on each. An implementation **MUST** set its engine's call-depth limit above `MaxStackDepth` and its value-stack limit above `MaxOperandStackValues`.
 
 | Constant | Value |
 |---|---|
@@ -2036,6 +2036,7 @@ Everything not listed here is settled in the text. Decision and revision history
 | Item | Closes | Owner |
 |---|---|---|
 | `DeployGas` and `CodeGas` values that meet the 64 KiB module target; lazy compilation in the guest; whether the target can rise to 128 KiB | §C.8, §C.4 | E02-04 (measure), E03-06 (fix), next reference-machine run |
+| A cap on the targets of one `br_table` and on the exports of a module, where wasmi refuses what Go deploys | §C.7 | E02-04 (R14 § 2) |
 | Custody-balance leaves are witnessed but unpriced | §C.4 step 4a | E03-06 |
 | `metering_version = 2` final values | §C.4 | E03-06 |
 | Proof aggregation over contiguous batch ranges | §13, D.6 | E03-07 (spike) |
