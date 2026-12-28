@@ -1,8 +1,8 @@
 # R14 — Does wasmi admit and run what the Go runtime admits?
 
-**Status:** Desk half decided 2026-11-18, from spike E02-04: the five decisions below. Question 4 measured 2026-12-02 (§ 6) and its stack vectors 2026-12-26 (§ 3). Question 3 ported 2026-12-26 and measured outside the bench repository (§ 7). Question 5 and the guest build of question 6 need SP1 and remain open, and so do two caps at deployment (§ 2). wasmi 2.0.1, the version this record pinned first, was yanked on 2026-11-19, so § 1 names 2.0.6.
+**Status:** Desk half decided 2026-11-18, from spike E02-04: the five decisions below. Question 4 measured 2026-12-02 and, on 2.0.6, 2026-12-28 (§ 6), and its stack vectors 2026-12-26 (§ 3). Question 3 ported 2026-12-26 and measured outside the bench repository (§ 7). Question 5 and the guest build of question 6 need SP1 and remain open, and so do two caps at deployment (§ 2). wasmi 2.0.1, the version this record pinned first, was yanked on 2026-11-19, so § 1 names 2.0.6.
 **Spec:** `../../phase-2/SPEC.md` Part C §C.1, §C.7, §C.8; `../../phase-2/EXECUTOR.md` §3
-**Read and run for this record:** zeno-executor `feature/phase-2` at `176ef66` (`plugins/wasm/internal/module`, `plugins/wasm/internal/engine/compile.go`, `plugins/wasm/deploy.go`, `plugins/wasm/limits.go`); wazero v1.8.2 (the version `go.mod` pins, same `go.sum` hash); wasmi 2.0.1 and wasmparser 0.228.0 from crates.io; `zeno-proving-bench/programs/wasm` (the R2 harness) and `vectors/prepared-v1.json`; `wasm-vm/execution-conformance-v1.json`. Both engines ran natively on x86-64 Linux. Nothing here ran in SP1. § 6 and § 7 read and ran zeno-executor `feature/phase-2` at `e739063`. The 2026-12-26 measurements ran zeno-executor `f229340`, release 0.1.1, with wasmi 2.0.6 on arm64 macOS and x86-64 Linux.
+**Read and run for this record:** zeno-executor `feature/phase-2` at `176ef66` (`plugins/wasm/internal/module`, `plugins/wasm/internal/engine/compile.go`, `plugins/wasm/deploy.go`, `plugins/wasm/limits.go`); wazero v1.8.2 (the version `go.mod` pins, same `go.sum` hash); wasmi 2.0.1 and wasmparser 0.228.0 from crates.io; `zeno-proving-bench/programs/wasm` (the R2 harness) and `vectors/prepared-v1.json`; `wasm-vm/execution-conformance-v1.json`. Both engines ran natively on x86-64 Linux. Nothing here ran in SP1. § 6 and § 7 read and ran zeno-executor `feature/phase-2` at `e739063`. The measurements of 2026-12-26 and 2026-12-28 ran zeno-executor `f229340`, release 0.1.1, with wasmi 2.0.6 on arm64 macOS and x86-64 Linux.
 
 ## Summary
 
@@ -178,7 +178,22 @@ Both engines ran the same raw modules natively: wazero under the executor's conf
 
 Not covered by this table: host calls and whole instrumented modules, which the 169 runs of § 1 cover. Half of the random calls trap in both engines, so about 292 000 programs were compared to a returned value.
 
-**Whole instrumented modules on 2.0.6 (2026-12-26).** The checks of § 7 also run `run` on both engines and compare the kind of outcome, the value, the abort code, the gas, the number of keys paid for, the result and the revert data. All 179 `call` vectors that reach the engine agree, host calls included, and so do 20 189 calls of the vectors' modules and of generated ones, 5 262 of which return a value. The 1 092 776 calls of the table above were not repeated on 2.0.6.
+**Whole instrumented modules on 2.0.6 (2026-12-26).** The checks of § 7 also run `run` on both engines and compare the kind of outcome, the value, the abort code, the gas, the number of keys paid for, the result and the revert data. All 179 `call` vectors that reach the engine agree, host calls included, and so do 20 189 calls of the vectors' modules and of generated ones, 5 262 of which return a value.
+
+**The sets of the table, on 2.0.6 (2026-12-28).** They are built anew in zeno-wasm-instrument, as whole modules. Each side instruments a module with its own pipeline and runs it, wazero under the executor's configuration and wasmi under § 1. A run agrees when the kind of outcome, the value, the gas, the keys paid for and the returned bytes are the same. A module that returns gives its whole memory.
+
+| Set | Modules | Return | Trap, abort or run out of gas | Disagree |
+|---|---|---|---|---|
+| Every Core 1.0 integer operator on every pair of 36 edge values. Each operand is just computed, in a local or a constant, and the result is stored, tested, branched on or selected by: 3 762 153 results | 8 361 | 3 114 | 5 247 | 0 |
+| Every load and store at 22 addresses around the end of the page and the 4 GiB wrap, under 7 static offsets | 5 852 | 1 558 | 4 294 | 0 |
+| `memory.grow` twice under 17 declared limits; new pages read as zero | 4 896 | 4 896 | 0 | 0 |
+| `br_table`, and `call_indirect` in range, null, of the wrong type and out of range | 1 728 | 1 488 | 240 | 0 |
+| Random programs with calls, loops, memory, globals and host functions; in every fourth one to three bytes are changed, where the result still deploys | 64 000 000 | 55 005 002 | 8 994 998 | 0 |
+
+- **What these sets can see.** wasmi translates an operator by where its operands are and by what uses the result, mostly with one line of a table for each case. Copies of wasmi were broken to see whether these sets notice: one such line (7 tried), or one operator at one edge (18 tried). Some modules ended in another way than on the unchanged wasmi every time but one, and that one was in a function wasmi does not call.
+- **Not repeated:** segments that do not fit, which the ported validator refuses, and recursion beyond the injected limits, which no instrumented module reaches.
+
+The first four sets and 100 000 programs are in [this run](https://github.com/edgepillar/zeno-wasm-instrument/actions/runs/52355791431), the 64 000 000 in [two](https://github.com/edgepillar/zeno-wasm-instrument/actions/runs/52342241708) [others](https://github.com/edgepillar/zeno-wasm-instrument/actions/runs/52352810753).
 
 ### 7. Instrumentation (question 3)
 
@@ -229,13 +244,12 @@ The generated modules hold what byte replacement cannot build: nested blocks wit
 |---|---|---|
 | 2 — validation | The two caps of § 2 for modules that Go deploys and wasmi rejects | A decision, then the rules in Go and a vector for each |
 | 3 — instrumentation parity | Equal hashes on every mutant `wasm-diff` deploys, with the port of § 7 in place of the bare wasmi compile | The bench repository |
-| 4 — semantics parity | The calls of the table in § 6 again on 2.0.6 | The bench repository |
 | 5 — compilation cost | Cycles for 16, 64, 128 and 256 KiB modules, eager and lazy, on wasmi 2.0.6; R2 §2's compile figure again on 2.0.6 | The bench machine: SP1's toolchain cannot be fetched where § 6 ran |
 | 6 — guest | The build without `std` for the SP1 target; peak guest memory over a batch | The bench machine |
 
 ## Reproduce
 
-`zeno-proving-bench/wasm-diff`: `./run.sh` for the mutation differential, `./probes/run.sh` for the limits and the stack measurements, `./semantics/run.sh` for § 6. `zeno-proving-bench/programs/wasm/examples/native.rs` for the 169 runs. [zeno-wasm-instrument](https://github.com/edgepillar/zeno-wasm-instrument): `cargo test --release` and `./check.sh` for the 2026-12-26 measurements.
+`zeno-proving-bench/wasm-diff`: `./run.sh` for the mutation differential, `./probes/run.sh` for the limits and the stack measurements, `./semantics/run.sh` for § 6. `zeno-proving-bench/programs/wasm/examples/native.rs` for the 169 runs. [zeno-wasm-instrument](https://github.com/edgepillar/zeno-wasm-instrument): `cargo test --release` and `./check.sh` for the measurements of 2026-12-26 and 2026-12-28, `./programs.sh` for more random programs.
 
 ## Sources
 
