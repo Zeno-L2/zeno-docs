@@ -124,13 +124,14 @@ That covers every case of `EXECUTOR.md` §4 and §9. Batches built ahead are mos
 
 **A root is a state, not a batch** (added 2026-12-27). Take the anchor R, a batch that writes a new key and leads to S, and a batch that deletes it and leads back to R. A batch on that R is built on S. If the worker keeps one entry per root, R is only the anchor, and `Accept{S}` drops the R that the third batch needs. So it keeps the batches as edges from root to root. A root is held while a run of them leads to it from the anchor, and any run gives the same state.
 
-**When the anchor moves** (added 2026-12-28). A [prototype](https://github.com/edgepillar/zeno-executor/blob/stf-worker/docs/stf-worker.md) of the Go side found three things the rules above leave open.
+**When the anchor moves** (added 2026-12-28). A [prototype](https://github.com/edgepillar/zeno-executor/blob/stf-worker/docs/stf-worker.md) of the Go side found four things the rules above leave open.
 
 - A root does not say which batch it belongs to. The domain worker writes down the batch before it sends `Accept`. After a crash the STF worker is at that batch or at the one before.
-- The anchor cannot go back, and `-rollback-reorg` (`EXECUTOR.md` §9) has to. So the anchor stays `confirmationDepth` momenta behind the cursor, counted from the batch's last input and from its acceptance, which a reorg can take back too. That covers one reorg. A second one before the cursor is back where it was can still go below the anchor, and the domain has to re-sync then. Phase 1 keeps older snapshots and can go back to genesis by itself.
+- The anchor cannot go back, and `-rollback-reorg` (`EXECUTOR.md` §9) has to. So the anchor moves to a batch only when the batch's last input is `confirmationDepth` momenta below the cursor, and Settlement had accepted the batch in the state of the momentum at that depth: a reorg can take back an acceptance too. Asked there, and not at the latest state, the answer is as old as it has to be, also for a batch that was accepted long ago. That covers one reorg. A second one before the cursor is back where it was can still go below the anchor. Then the STF worker's state is removed and it starts again at genesis, or the domain halts when only an acceptance is gone.
 - Batches after the anchor are not cut anew after a crash but applied again as they were. One of them may be on its way to Settlement, and if another were in its place, its acceptance would look like a fault of this executor.
+- L1 may no longer have what they were applied from. A go-zenon node that is not an archive drops states after about two days, and the anchor of a domain with a few inputs a week is older than that. So the domain worker keeps the inputs after the anchor, with the `runtimeConfig` and the proven caps each ran under, until the anchor passes them.
 
-At `Hello` the domain worker compares the anchor with its own cursor. An anchor behind the cursor is caught up by applying the accepted batches from L1. An anchor ahead of it is a consistency fault. What the anchor and the pending roots ask of the database is E02-05's.
+At `Hello` the domain worker compares the anchor with its own cursor. An anchor behind the cursor is caught up by applying the batches between the two, from the inputs the domain worker kept. An anchor ahead of it is a consistency fault. What the anchor and the pending roots ask of the database is E02-05's.
 
 ### 7. Simulate mode
 
